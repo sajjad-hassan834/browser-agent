@@ -56,7 +56,7 @@ export function Sidebar({ activeScreen, onSelectScreen }: SidebarProps): React.J
       </nav>
 
       <div className="border-t border-slate-800/80 px-5 py-3.5 text-xs text-slate-500">
-        Step 1 · Foundation
+        Step 2 · Profiles
       </div>
     </aside>
   )

@@ -1,0 +1,216 @@
+import type Database from 'better-sqlite3'
+import { BrowserWindow } from 'electron'
+import { existsSync, mkdirSync } from 'fs'
+import { resolve } from 'path'
+import { chromium, type BrowserContext } from 'playwright-core'
+import { IPC_CHANNELS } from '../shared/ipc'
+import type { ActionResult, Profile, ProfileStatus, ProfileStatusEvent } from '../shared/types'
+import type { AppPaths } from './paths'
+import {
+  deleteProfileData,
+  getProfileRow,
+  listProfileRows,
+  resolveProfileFolder,
+  toProfile,
+  touchProfileLastUsed
+} from './profiles'
+
+interface OpenContextEntry {
+  context: BrowserContext
+  openedAt: string
+}
+
+function formatLaunchError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err)
+  const lower = msg.toLowerCase()
+  if (
+    lower.includes('executable doesn\'t exist') ||
+    lower.includes('chromium distribution') ||
+    lower.includes('chrome') && (lower.includes('not found') || lower.includes('enoent') || lower.includes('failed to find'))
+  ) {
+    return 'Google Chrome was not found on this PC. Install Chrome and try again.'
+  }
+  return 'Failed to launch Google Chrome for this profile.'
+}
+
+export class BrowserManager {
+  private readonly openContexts = new Map<string, OpenContextEntry>()
+  private readonly statuses = new Map<string, ProfileStatus>()
+
+  constructor(
+    private readonly db: Database.Database,
+    private readonly paths: AppPaths
+  ) {}
+
+  getStatus(profileId: string): ProfileStatus {
+    return this.statuses.get(profileId) ?? 'closed'
+  }
+
+  listProfiles(): Profile[] {
+    return listProfileRows(this.db).map((row) => toProfile(row, this.getStatus(row.id)))
+  }
+
+  hasOpenProfiles(): boolean {
+    return this.openContexts.size > 0
+  }
+
+  private setStatus(profileId: string, status: ProfileStatus, lastUsedAt?: string | null): void {
+    this.statuses.set(profileId, status)
+    const payload: ProfileStatusEvent = { profileId, status, lastUsedAt }
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) {
+        win.webContents.send(IPC_CHANNELS.PROFILES_STATUS_CHANGED, payload)
+      }
+    }
+  }
+
+  async openProfile(profileId: string): Promise<ActionResult> {
+    if (typeof profileId !== 'string' || !profileId) {
+      return { ok: false, error: 'Profile ID is required.' }
+    }
+
+    const row = getProfileRow(this.db, profileId)
+    if (!row) {
+      return { ok: false, error: 'Profile not found.' }
+    }
+
+    const existing = this.openContexts.get(profileId)
+    if (existing) {
+      try {
+        const pages = existing.context.pages()
+        const targetPage = pages.length > 0 ? pages[pages.length - 1] : await existing.context.newPage()
+        await targetPage.bringToFront()
+        return { ok: true }
+      } catch {
+        return { ok: false, error: 'Failed to focus existing browser window.' }
+      }
+    }
+
+    const currentStatus = this.getStatus(profileId)
+    if (currentStatus === 'opening' || currentStatus === 'closing') {
+      return { ok: false, error: 'Profile is currently transitioning. Please wait.' }
+    }
+
+    const profileFolder = resolveProfileFolder(this.paths.profilesDir, row.folder_name)
+    if (!profileFolder) {
+      this.setStatus(profileId, 'error')
+      return { ok: false, error: 'Invalid profile folder path.' }
+    }
+
+    if (!existsSync(profileFolder)) {
+      console.warn(`[browser] Profile folder missing on disk for ${profileId}; recreating ${profileFolder}`)
+      mkdirSync(profileFolder, { recursive: true })
+    }
+
+    const downloadsPath = resolve(this.paths.downloadsDir, row.id)
+    mkdirSync(downloadsPath, { recursive: true })
+
+    this.setStatus(profileId, 'opening')
+
+    try {
+      const context = await chromium.launchPersistentContext(profileFolder, {
+        channel: 'chrome',
+        headless: false,
+        viewport: null,
+        acceptDownloads: true,
+        downloadsPath,
+        args: ['--no-first-run', '--no-default-browser-check']
+      })
+
+      const openedAt = new Date().toISOString()
+      this.openContexts.set(profileId, { context, openedAt })
+      touchProfileLastUsed(this.db, profileId, openedAt)
+      this.setStatus(profileId, 'open', openedAt)
+
+      context.on('close', () => {
+        this.openContexts.delete(profileId)
+        const closedAt = new Date().toISOString()
+        try {
+          if (getProfileRow(this.db, profileId)) {
+            touchProfileLastUsed(this.db, profileId, closedAt)
+          }
+        } catch {
+          // DB may already be closing during shutdown
+        }
+        this.setStatus(profileId, 'closed', closedAt)
+      })
+
+      return { ok: true }
+    } catch (err) {
+      this.setStatus(profileId, 'error')
+      return { ok: false, error: formatLaunchError(err) }
+    }
+  }
+
+  async closeProfile(profileId: string): Promise<ActionResult> {
+    if (typeof profileId !== 'string' || !profileId) {
+      return { ok: false, error: 'Profile ID is required.' }
+    }
+
+    const row = getProfileRow(this.db, profileId)
+    if (!row) {
+      return { ok: false, error: 'Profile not found.' }
+    }
+
+    const entry = this.openContexts.get(profileId)
+    if (!entry) {
+      this.setStatus(profileId, 'closed')
+      return { ok: true }
+    }
+
+    if (this.getStatus(profileId) === 'closing') {
+      return { ok: false, error: 'Profile is already closing.' }
+    }
+
+    this.setStatus(profileId, 'closing')
+
+    try {
+      await entry.context.close()
+      return { ok: true }
+    } catch {
+      this.openContexts.delete(profileId)
+      this.setStatus(profileId, 'error')
+      return { ok: false, error: 'Failed to close browser window cleanly.' }
+    }
+  }
+
+  async deleteProfile(profileId: string): Promise<ActionResult> {
+    if (typeof profileId !== 'string' || !profileId) {
+      return { ok: false, error: 'Profile ID is required.' }
+    }
+
+    const row = getProfileRow(this.db, profileId)
+    if (!row) {
+      return { ok: false, error: 'Profile not found.' }
+    }
+
+    const status = this.getStatus(profileId)
+    if (status === 'opening' || status === 'closing') {
+      return { ok: false, error: 'Cannot delete a profile while it is opening or closing.' }
+    }
+
+    if (this.openContexts.has(profileId)) {
+      const closeResult = await this.closeProfile(profileId)
+      if (!closeResult.ok) {
+        return closeResult
+      }
+    }
+
+    const result = deleteProfileData(this.db, this.paths.profilesDir, profileId)
+    if (result.ok) {
+      this.statuses.delete(profileId)
+    }
+    return result
+  }
+
+  async closeAll(): Promise<void> {
+    const entries = Array.from(this.openContexts.entries())
+    await Promise.allSettled(
+      entries.map(async ([profileId, entry]) => {
+        this.setStatus(profileId, 'closing')
+        await entry.context.close()
+      })
+    )
+    this.openContexts.clear()
+  }
+}

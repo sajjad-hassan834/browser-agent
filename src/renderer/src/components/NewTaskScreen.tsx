@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Play, Activity } from 'lucide-react'
-import type { CostMode } from '@shared/types'
+import type { CostMode, Profile } from '@shared/types'
 
 const COST_MODES: Array<{ id: CostMode; label: string; description: string }> = [
   { id: 'economy', label: 'Economy', description: 'Lower cost, faster model' },
@@ -17,6 +17,29 @@ const EXAMPLE_COMMANDS = [
 export function NewTaskScreen(): React.JSX.Element {
   const [command, setCommand] = useState('')
   const [costMode, setCostMode] = useState<CostMode>('balanced')
+  const [profiles, setProfiles] = useState<Profile[]>([])
+  const [selectedProfileId, setSelectedProfileId] = useState('')
+
+  useEffect(() => {
+    let active = true
+    window.api.profiles
+      .list()
+      .then((list) => {
+        if (!active) return
+        setProfiles(list)
+        if (list.length > 0) {
+          setSelectedProfileId((prev) =>
+            prev && list.some((p) => p.id === prev) ? prev : list[0].id
+          )
+        }
+      })
+      .catch(() => {
+        // Keep empty state on failure
+      })
+    return () => {
+      active = false
+    }
+  }, [])
 
   return (
     <div className="flex h-full flex-col md:flex-row">
@@ -54,11 +77,25 @@ export function NewTaskScreen(): React.JSX.Element {
                 </label>
                 <select
                   id="profile-select"
-                  disabled
-                  defaultValue=""
-                  className="mt-1.5 w-full cursor-not-allowed rounded-lg border border-slate-200 bg-slate-100 px-3 py-2 text-sm text-slate-500"
+                  disabled={profiles.length === 0}
+                  value={profiles.length === 0 ? '' : selectedProfileId}
+                  onChange={(e) => setSelectedProfileId(e.target.value)}
+                  className={`mt-1.5 w-full rounded-lg border px-3 py-2 text-sm ${
+                    profiles.length === 0
+                      ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-500'
+                      : 'border-slate-300 bg-white text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15'
+                  }`}
                 >
-                  <option value="">No profiles yet</option>
+                  {profiles.length === 0 ? (
+                    <option value="">No profiles yet</option>
+                  ) : (
+                    profiles.map((profile) => (
+                      <option key={profile.id} value={profile.id}>
+                        {profile.name}
+                        {profile.accountLabel ? ` (${profile.accountLabel})` : ''}
+                      </option>
+                    ))
+                  )}
                 </select>
               </div>
 
@@ -79,7 +116,7 @@ export function NewTaskScreen(): React.JSX.Element {
                         aria-checked={selected}
                         title={mode.description}
                         onClick={() => setCostMode(mode.id)}
-                        className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                        className={`cursor-pointer rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
                           selected
                             ? 'bg-white text-blue-600 shadow-xs'
                             : 'text-slate-600 hover:text-slate-900'
@@ -94,9 +131,7 @@ export function NewTaskScreen(): React.JSX.Element {
             </div>
 
             <div className="flex items-center justify-between border-t border-slate-100 pt-4">
-              <span className="text-xs text-slate-400">
-                Profile management and task execution unlock in later steps.
-              </span>
+              <span className="text-xs text-slate-400">Task execution unlocks in Step 4.</span>
               <button
                 type="button"
                 disabled

@@ -1,9 +1,200 @@
-import { Plus, Users } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import {
+  AlertCircle,
+  ExternalLink,
+  Pencil,
+  Plus,
+  Square,
+  Trash2,
+  Users,
+  X
+} from 'lucide-react'
+import type { Profile, ProfileStatus } from '@shared/types'
+
+const STATUS_DISPLAY: Record<
+  ProfileStatus,
+  { label: string; dotClass: string; badgeClass: string }
+> = {
+  closed: {
+    label: 'Closed',
+    dotClass: 'bg-slate-400',
+    badgeClass: 'bg-slate-100 text-slate-600'
+  },
+  opening: {
+    label: 'Opening…',
+    dotClass: 'bg-amber-500 animate-pulse',
+    badgeClass: 'bg-amber-50 text-amber-700'
+  },
+  open: {
+    label: 'Open',
+    dotClass: 'bg-emerald-500',
+    badgeClass: 'bg-emerald-50 text-emerald-700'
+  },
+  closing: {
+    label: 'Closing…',
+    dotClass: 'bg-amber-500 animate-pulse',
+    badgeClass: 'bg-amber-50 text-amber-700'
+  },
+  error: {
+    label: 'Error',
+    dotClass: 'bg-red-500',
+    badgeClass: 'bg-red-50 text-red-700'
+  }
+}
+
+function formatLastUsed(iso: string | null): string {
+  if (!iso) return 'Never'
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return 'Never'
+  return date.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit'
+  })
+}
 
 export function ProfilesScreen(): React.JSX.Element {
+  const [profiles, setProfiles] = useState<Profile[]>([])
+  const [loading, setLoading] = useState(true)
+  const [bannerError, setBannerError] = useState<string | null>(null)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
+
+  // Create / Rename modal state
+  const [formModal, setFormModal] = useState<{
+    mode: 'create' | 'rename'
+    profile?: Profile
+  } | null>(null)
+  const [formName, setFormName] = useState('')
+  const [formLabel, setFormLabel] = useState('')
+  const [formError, setFormError] = useState<string | null>(null)
+  const [formSubmitting, setFormSubmitting] = useState(false)
+
+  // Delete confirmation modal state
+  const [deleteTarget, setDeleteTarget] = useState<Profile | null>(null)
+
+  useEffect(() => {
+    let active = true
+    window.api.profiles
+      .list()
+      .then((list) => {
+        if (active) {
+          setProfiles(list)
+          setLoading(false)
+        }
+      })
+      .catch((err: unknown) => {
+        if (active) {
+          setBannerError(err instanceof Error ? err.message : 'Failed to load profiles.')
+          setLoading(false)
+        }
+      })
+
+    const unsubscribe = window.api.profiles.onStatusChanged((event) => {
+      setProfiles((prev) =>
+        prev.map((p) =>
+          p.id === event.profileId
+            ? {
+                ...p,
+                status: event.status,
+                lastUsedAt: event.lastUsedAt !== undefined ? event.lastUsedAt : p.lastUsedAt
+              }
+            : p
+        )
+      )
+    })
+
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [])
+
+  function openCreateModal(): void {
+    setFormName('')
+    setFormLabel('')
+    setFormError(null)
+    setFormModal({ mode: 'create' })
+  }
+
+  function openRenameModal(profile: Profile): void {
+    setFormName(profile.name)
+    setFormLabel(profile.accountLabel ?? '')
+    setFormError(null)
+    setFormModal({ mode: 'rename', profile })
+  }
+
+  async function handleFormSubmit(e: React.FormEvent): Promise<void> {
+    e.preventDefault()
+    const trimmed = formName.trim()
+    if (!trimmed) {
+      setFormError('Profile name is required.')
+      return
+    }
+
+    setFormSubmitting(true)
+    setFormError(null)
+
+    try {
+      if (formModal?.mode === 'rename' && formModal.profile) {
+        const res = await window.api.profiles.update(formModal.profile.id, trimmed, formLabel)
+        if (!res.ok) {
+          setFormError(res.error)
+          return
+        }
+        setProfiles((prev) => prev.map((p) => (p.id === res.profile.id ? res.profile : p)))
+      } else {
+        const res = await window.api.profiles.create(trimmed, formLabel)
+        if (!res.ok) {
+          setFormError(res.error)
+          return
+        }
+        setProfiles((prev) => [...prev, res.profile])
+      }
+      setFormModal(null)
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to save profile.')
+    } finally {
+      setFormSubmitting(false)
+    }
+  }
+
+  async function handleOpenOrClose(profile: Profile): Promise<void> {
+    setBannerError(null)
+    const res =
+      profile.status === 'open'
+        ? await window.api.profiles.close(profile.id)
+        : await window.api.profiles.open(profile.id)
+
+    if (!res.ok) {
+      setBannerError(res.error)
+    }
+  }
+
+  async function confirmDelete(): Promise<void> {
+    if (!deleteTarget) return
+    const target = deleteTarget
+    setDeletingId(target.id)
+    setBannerError(null)
+
+    try {
+      const res = await window.api.profiles.delete(target.id)
+      if (!res.ok) {
+        setBannerError(res.error)
+      } else {
+        setProfiles((prev) => prev.filter((p) => p.id !== target.id))
+      }
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Failed to delete profile.')
+    } finally {
+      setDeletingId(null)
+      setDeleteTarget(null)
+    }
+  }
+
   return (
     <div className="h-full overflow-y-auto p-8">
-      <div className="mx-auto max-w-4xl space-y-6">
+      <div className="mx-auto max-w-5xl space-y-6">
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-xl font-semibold tracking-tight text-slate-900">Profiles</h1>
@@ -14,23 +205,271 @@ export function ProfilesScreen(): React.JSX.Element {
 
           <button
             type="button"
-            disabled
-            className="inline-flex cursor-not-allowed items-center gap-2 rounded-lg bg-blue-600/40 px-4 py-2 text-sm font-medium text-white opacity-70"
+            onClick={openCreateModal}
+            className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-xs transition-colors hover:bg-blue-700"
           >
             <Plus className="h-4 w-4" />
             New profile
           </button>
         </div>
 
-        <div className="flex min-h-80 flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
-          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-400">
-            <Users className="h-5 w-5" />
+        {bannerError && (
+          <div
+            role="alert"
+            className="flex items-start justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+              <span>{bannerError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBannerError(null)}
+              aria-label="Dismiss error"
+              className="cursor-pointer rounded p-0.5 text-red-600 hover:bg-red-100"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
-          <p className="mt-4 text-sm font-medium text-slate-600">
-            No profiles yet — profile creation comes in Step 2
-          </p>
-        </div>
+        )}
+
+        {loading ? (
+          <div className="flex min-h-80 items-center justify-center rounded-xl border border-slate-200 bg-white p-10 text-sm text-slate-400">
+            Loading profiles…
+          </div>
+        ) : profiles.length === 0 ? (
+          <div className="flex min-h-80 flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
+            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-400">
+              <Users className="h-5 w-5" />
+            </div>
+            <p className="mt-4 text-sm font-medium text-slate-600">No profiles yet</p>
+            <p className="mt-1 text-xs text-slate-400">
+              Create a profile to launch a persistent Chrome session and log in to your accounts.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {profiles.map((profile) => {
+              const statusInfo = STATUS_DISPLAY[profile.status]
+              const isTransitioning =
+                profile.status === 'opening' ||
+                profile.status === 'closing' ||
+                deletingId === profile.id
+              const isOpen = profile.status === 'open'
+
+              return (
+                <div
+                  key={profile.id}
+                  className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h2 className="truncate text-sm font-semibold text-slate-900">
+                          {profile.name}
+                        </h2>
+                        <p className="mt-0.5 truncate text-xs text-slate-500">
+                          {profile.accountLabel ?? 'No account label'}
+                        </p>
+                      </div>
+
+                      <span
+                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${statusInfo.badgeClass}`}
+                      >
+                        <span className={`h-1.5 w-1.5 rounded-full ${statusInfo.dotClass}`} />
+                        {statusInfo.label}
+                      </span>
+                    </div>
+
+                    <div className="mt-4 text-xs text-slate-400">
+                      Last used:{' '}
+                      <span className="text-slate-600">{formatLastUsed(profile.lastUsedAt)}</span>
+                    </div>
+                  </div>
+
+                  <div className="mt-5 flex items-center gap-2 border-t border-slate-100 pt-3.5">
+                    <button
+                      type="button"
+                      disabled={isTransitioning}
+                      onClick={() => void handleOpenOrClose(profile)}
+                      className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                        isTransitioning
+                          ? 'cursor-not-allowed bg-slate-100 text-slate-400'
+                          : isOpen
+                            ? 'cursor-pointer bg-slate-900 text-white hover:bg-slate-800'
+                            : 'cursor-pointer bg-blue-600 text-white hover:bg-blue-700'
+                      }`}
+                    >
+                      {isOpen ? (
+                        <>
+                          <Square className="h-3.5 w-3.5" />
+                          Close
+                        </>
+                      ) : (
+                        <>
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          {profile.status === 'opening'
+                            ? 'Opening…'
+                            : profile.status === 'closing'
+                              ? 'Closing…'
+                              : 'Open'}
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isTransitioning}
+                      onClick={() => openRenameModal(profile)}
+                      title="Rename profile"
+                      aria-label={`Rename ${profile.name}`}
+                      className={`inline-flex items-center justify-center rounded-lg border border-slate-200 p-1.5 text-slate-600 transition-colors ${
+                        isTransitioning
+                          ? 'cursor-not-allowed opacity-40'
+                          : 'cursor-pointer hover:bg-slate-50 hover:text-slate-900'
+                      }`}
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isTransitioning}
+                      onClick={() => setDeleteTarget(profile)}
+                      title="Delete profile"
+                      aria-label={`Delete ${profile.name}`}
+                      className={`inline-flex items-center justify-center rounded-lg border border-slate-200 p-1.5 text-slate-600 transition-colors ${
+                        isTransitioning
+                          ? 'cursor-not-allowed opacity-40'
+                          : 'cursor-pointer hover:border-red-200 hover:bg-red-50 hover:text-red-600'
+                      }`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
       </div>
+
+      {/* Create / Rename Modal */}
+      {formModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="profile-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+            <h2 id="profile-modal-title" className="text-base font-semibold text-slate-900">
+              {formModal.mode === 'rename' ? 'Rename Profile' : 'New Profile'}
+            </h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Each profile gets an isolated Chrome directory for cookies, logins, and downloads.
+            </p>
+
+            <form onSubmit={(e) => void handleFormSubmit(e)} className="mt-4 space-y-4">
+              <div>
+                <label htmlFor="profile-name" className="block text-xs font-medium text-slate-700">
+                  Name <span className="text-red-500">*</span>
+                </label>
+                <input
+                  id="profile-name"
+                  type="text"
+                  autoFocus
+                  maxLength={60}
+                  value={formName}
+                  onChange={(e) => setFormName(e.target.value)}
+                  placeholder="e.g. Work Chrome"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="profile-label" className="block text-xs font-medium text-slate-700">
+                  Account Label <span className="text-slate-400">(optional)</span>
+                </label>
+                <input
+                  id="profile-label"
+                  type="text"
+                  maxLength={80}
+                  value={formLabel}
+                  onChange={(e) => setFormLabel(e.target.value)}
+                  placeholder="e.g. alex@company.com"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
+                />
+              </div>
+
+              {formError && <p className="text-xs font-medium text-red-600">{formError}</p>}
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={formSubmitting}
+                  onClick={() => setFormModal(null)}
+                  className="cursor-pointer rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={formSubmitting}
+                  className="cursor-pointer rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {formSubmitting
+                    ? 'Saving…'
+                    : formModal.mode === 'rename'
+                      ? 'Save changes'
+                      : 'Create profile'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {deleteTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+            <h2 id="delete-modal-title" className="text-base font-semibold text-slate-900">
+              Delete &ldquo;{deleteTarget.name}&rdquo;?
+            </h2>
+            <p className="mt-2 text-sm text-slate-600">
+              All saved logins, cookies, and browser data for this profile will be permanently
+              deleted.
+              {deleteTarget.status === 'open' &&
+                ' Its open Chrome window will be closed first.'}
+            </p>
+
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={deletingId === deleteTarget.id}
+                onClick={() => setDeleteTarget(null)}
+                className="cursor-pointer rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingId === deleteTarget.id}
+                onClick={() => void confirmDelete()}
+                className="cursor-pointer rounded-lg bg-red-600 px-4 py-2 text-xs font-medium text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {deletingId === deleteTarget.id ? 'Deleting…' : 'Delete profile'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

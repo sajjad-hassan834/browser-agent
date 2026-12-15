@@ -4,7 +4,11 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { ensureAppPaths } from './paths'
 import { initDatabase, closeDatabase } from './db'
+import { BrowserManager } from './browserManager'
 import { registerIpcHandlers } from './ipc'
+
+let browserManager: BrowserManager | null = null
+let isQuitting = false
 
 function createWindow(): void {
   const mainWindow = new BrowserWindow({
@@ -48,8 +52,9 @@ app.whenReady().then(() => {
   })
 
   const paths = ensureAppPaths()
-  initDatabase(paths.dbPath)
-  registerIpcHandlers(paths)
+  const db = initDatabase(paths.dbPath)
+  browserManager = new BrowserManager(db, paths)
+  registerIpcHandlers(db, paths, browserManager)
 
   createWindow()
 
@@ -58,6 +63,22 @@ app.whenReady().then(() => {
       createWindow()
     }
   })
+})
+
+app.on('before-quit', (event) => {
+  if (isQuitting || !browserManager?.hasOpenProfiles()) {
+    return
+  }
+  event.preventDefault()
+  isQuitting = true
+  browserManager
+    .closeAll()
+    .catch((err) => {
+      console.error('[browser] Error closing profiles on quit:', err)
+    })
+    .finally(() => {
+      app.quit()
+    })
 })
 
 app.on('will-quit', () => {
