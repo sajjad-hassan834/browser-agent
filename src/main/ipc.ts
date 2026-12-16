@@ -3,6 +3,7 @@ import { app, ipcMain } from 'electron'
 import { IPC_CHANNELS } from '../shared/ipc'
 import type {
   ActionResult,
+  ActiveTaskState,
   AppInfo,
   AppSettings,
   Profile,
@@ -105,6 +106,13 @@ export function registerIpcHandlers(
     return browserManager.closeProfile(id)
   })
 
+  ipcMain.handle(IPC_CHANNELS.PROFILES_FOCUS, (_event, id: unknown): Promise<ActionResult> => {
+    if (typeof id !== 'string') {
+      return Promise.resolve({ ok: false, error: 'Profile ID is required.' })
+    }
+    return browserManager.focusProfile(id)
+  })
+
   // Browser tools
   ipcMain.handle(IPC_CHANNELS.BROWSER_SNAPSHOT, (_event, profileId: string) => {
     return browserTools.snapshot(profileId)
@@ -196,6 +204,35 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.AGENT_STOP_TASK, (_event, taskId: unknown): ActionResult => {
     return agentLoop.stopTask(taskId)
   })
+
+  ipcMain.handle(IPC_CHANNELS.AGENT_PAUSE_TASK, (_event, taskId: unknown): ActionResult => {
+    return agentLoop.pauseTask(taskId)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.AGENT_RESUME_TASK, (_event, taskId: unknown): ActionResult => {
+    return agentLoop.resumeTask(taskId)
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.AGENT_RESOLVE_APPROVAL,
+    (_event, taskId: unknown, decision: unknown): ActionResult => {
+      return agentLoop.resolveApproval(taskId, decision)
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.AGENT_ANSWER_USER,
+    (_event, taskId: unknown, answer?: unknown): ActionResult => {
+      return agentLoop.answerUser(taskId, answer)
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.AGENT_GET_ACTIVE_STATE,
+    (_event, taskId?: string): ActiveTaskState | null => {
+      return agentLoop.getActiveState(taskId)
+    }
+  )
 
   ipcMain.handle(IPC_CHANNELS.TASKS_LIST, (): TaskRecord[] => {
     return listTasks(db)

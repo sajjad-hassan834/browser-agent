@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import { IPC_CHANNELS } from '../shared/ipc'
 import type {
+  ApprovalDecision,
   BrowserAgentApi,
   ProfileStatusEvent,
   SettingsUpdateInput,
@@ -18,6 +19,7 @@ const api: BrowserAgentApi = {
     delete: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.PROFILES_DELETE, id),
     open: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.PROFILES_OPEN, id),
     close: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.PROFILES_CLOSE, id),
+    focus: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.PROFILES_FOCUS, id),
     onStatusChanged: (callback: (event: ProfileStatusEvent) => void) => {
       const listener = (_ipcEvent: IpcRendererEvent, payload: ProfileStatusEvent): void => {
         callback(payload)
@@ -61,6 +63,14 @@ const api: BrowserAgentApi = {
     runTask: (profileId: string, goal: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.AGENT_RUN_TASK, profileId, goal),
     stopTask: (taskId: string) => ipcRenderer.invoke(IPC_CHANNELS.AGENT_STOP_TASK, taskId),
+    pauseTask: (taskId: string) => ipcRenderer.invoke(IPC_CHANNELS.AGENT_PAUSE_TASK, taskId),
+    resumeTask: (taskId: string) => ipcRenderer.invoke(IPC_CHANNELS.AGENT_RESUME_TASK, taskId),
+    resolveApproval: (taskId: string, decision: ApprovalDecision) =>
+      ipcRenderer.invoke(IPC_CHANNELS.AGENT_RESOLVE_APPROVAL, taskId, decision),
+    answerUser: (taskId: string, answer?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.AGENT_ANSWER_USER, taskId, answer),
+    getActiveState: (taskId?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.AGENT_GET_ACTIVE_STATE, taskId),
     onTaskEvent: (callback: (event: TaskEvent) => void) => {
       const listener = (_ipcEvent: IpcRendererEvent, payload: TaskEvent): void => {
         callback(payload)

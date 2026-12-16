@@ -83,11 +83,19 @@ export function insertTaskStepRow(
   )
 }
 
+export function updateTaskStatus(
+  db: Database.Database,
+  taskId: string,
+  status: TaskStatus
+): void {
+  db.prepare('UPDATE tasks SET status = ? WHERE id = ?').run(status, taskId)
+}
+
 export function finishTaskRow(
   db: Database.Database,
   params: {
     id: string
-    status: Exclude<TaskStatus, 'running'>
+    status: 'completed' | 'failed' | 'stopped'
     result: string
     costUsd: number
     finishedAt: string

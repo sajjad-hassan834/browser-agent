@@ -14,7 +14,11 @@ export const DEFAULT_SETTINGS: Omit<AppSettings, 'hasApiKey' | 'apiKeyLast4'> = 
   maxMinutes: 5,
   costCapUsd: 0.2,
   inputPricePer1M: 0.1,
-  outputPricePer1M: 0.5
+  outputPricePer1M: 0.5,
+  approveSubmit: true,
+  approveDelete: true,
+  approvePayment: true,
+  enableNotifications: true
 }
 
 const KEY_BASE_URL = 'providerBaseUrl'
@@ -24,6 +28,10 @@ const KEY_MAX_MINUTES = 'maxMinutes'
 const KEY_COST_CAP = 'costCapUsd'
 const KEY_INPUT_PRICE = 'inputPricePer1M'
 const KEY_OUTPUT_PRICE = 'outputPricePer1M'
+const KEY_APPROVE_SUBMIT = 'approveSubmit'
+const KEY_APPROVE_DELETE = 'approveDelete'
+const KEY_APPROVE_PAYMENT = 'approvePayment'
+const KEY_ENABLE_NOTIFICATIONS = 'enableNotifications'
 const KEY_API_KEY_ENC = 'apiKeyEncrypted'
 const KEY_API_KEY_LAST4 = 'apiKeyLast4'
 
@@ -72,6 +80,10 @@ export function getSettings(db: Database.Database): AppSettings {
       1000,
       DEFAULT_SETTINGS.outputPricePer1M
     ),
+    approveSubmit: map.get(KEY_APPROVE_SUBMIT) !== 'false',
+    approveDelete: map.get(KEY_APPROVE_DELETE) !== 'false',
+    approvePayment: map.get(KEY_APPROVE_PAYMENT) !== 'false',
+    enableNotifications: map.get(KEY_ENABLE_NOTIFICATIONS) !== 'false',
     hasApiKey: Boolean(encKey),
     apiKeyLast4: encKey ? last4 : null
   }
@@ -119,6 +131,18 @@ export function updateSettings(
     clampNumber(input.outputPricePer1M, 0, 1000, DEFAULT_SETTINGS.outputPricePer1M).toFixed(4)
   )
 
+  const current = getSettings(db)
+  const approveSubmit =
+    typeof input.approveSubmit === 'boolean' ? input.approveSubmit : current.approveSubmit
+  const approveDelete =
+    typeof input.approveDelete === 'boolean' ? input.approveDelete : current.approveDelete
+  const approvePayment =
+    typeof input.approvePayment === 'boolean' ? input.approvePayment : current.approvePayment
+  const enableNotifications =
+    typeof input.enableNotifications === 'boolean'
+      ? input.enableNotifications
+      : current.enableNotifications
+
   const upsert = db.prepare(
     'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
   )
@@ -130,6 +154,10 @@ export function updateSettings(
     upsert.run(KEY_COST_CAP, String(costCapUsd))
     upsert.run(KEY_INPUT_PRICE, String(inputPricePer1M))
     upsert.run(KEY_OUTPUT_PRICE, String(outputPricePer1M))
+    upsert.run(KEY_APPROVE_SUBMIT, String(approveSubmit))
+    upsert.run(KEY_APPROVE_DELETE, String(approveDelete))
+    upsert.run(KEY_APPROVE_PAYMENT, String(approvePayment))
+    upsert.run(KEY_ENABLE_NOTIFICATIONS, String(enableNotifications))
   })
   tx()
 

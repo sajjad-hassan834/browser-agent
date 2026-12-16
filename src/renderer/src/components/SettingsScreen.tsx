@@ -14,6 +14,10 @@ export function SettingsScreen(): React.JSX.Element {
   const [costCapUsd, setCostCapUsd] = useState('0.20')
   const [inputPrice, setInputPrice] = useState('0.10')
   const [outputPrice, setOutputPrice] = useState('0.50')
+  const [approveSubmit, setApproveSubmit] = useState(true)
+  const [approveDelete, setApproveDelete] = useState(true)
+  const [approvePayment, setApprovePayment] = useState(true)
+  const [enableNotifications, setEnableNotifications] = useState(true)
 
   const [apiKeyInput, setApiKeyInput] = useState('')
   const [savingSettings, setSavingSettings] = useState(false)
@@ -33,6 +37,10 @@ export function SettingsScreen(): React.JSX.Element {
     setCostCapUsd(String(s.costCapUsd))
     setInputPrice(String(s.inputPricePer1M))
     setOutputPrice(String(s.outputPricePer1M))
+    setApproveSubmit(s.approveSubmit)
+    setApproveDelete(s.approveDelete)
+    setApprovePayment(s.approvePayment)
+    setEnableNotifications(s.enableNotifications)
   }
 
   useEffect(() => {
@@ -90,7 +98,11 @@ export function SettingsScreen(): React.JSX.Element {
         maxMinutes: Number(maxMinutes),
         costCapUsd: Number(costCapUsd),
         inputPricePer1M: Number(inputPrice),
-        outputPricePer1M: Number(outputPrice)
+        outputPricePer1M: Number(outputPrice),
+        approveSubmit,
+        approveDelete,
+        approvePayment,
+        enableNotifications
       })
 
       if (!res.ok) {
@@ -387,6 +399,92 @@ export function SettingsScreen(): React.JSX.Element {
                   onChange={(e) => setOutputPrice(e.target.value)}
                   className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
                 />
+              </div>
+            </div>
+          </section>
+
+          <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
+            <h2 className="text-sm font-semibold text-slate-900">Approvals &amp; Notifications</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Require confirmation before sensitive actions and configure desktop alerts.
+            </p>
+
+            <div className="mt-4 space-y-3">
+              <label className="flex items-start gap-3 text-sm">
+                <input
+                  id="approve-submit"
+                  type="checkbox"
+                  checked={approveSubmit}
+                  onChange={(e) => setApproveSubmit(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+                />
+                <div>
+                  <div className="font-medium text-slate-800">
+                    Submit, send, post, or publish actions
+                  </div>
+                  {!approveSubmit && (
+                    <p className="mt-0.5 text-xs text-amber-700">
+                      Warning: the agent will submit, send, or post without asking.
+                    </p>
+                  )}
+                </div>
+              </label>
+
+              <label className="flex items-start gap-3 text-sm">
+                <input
+                  id="approve-delete"
+                  type="checkbox"
+                  checked={approveDelete}
+                  onChange={(e) => setApproveDelete(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+                />
+                <div>
+                  <div className="font-medium text-slate-800">Delete or remove actions</div>
+                  {!approveDelete && (
+                    <p className="mt-0.5 text-xs text-amber-700">
+                      Warning: the agent will delete or remove items without asking.
+                    </p>
+                  )}
+                </div>
+              </label>
+
+              <label className="flex items-start gap-3 text-sm">
+                <input
+                  id="approve-payment"
+                  type="checkbox"
+                  checked={approvePayment}
+                  onChange={(e) => setApprovePayment(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+                />
+                <div>
+                  <div className="font-medium text-slate-800">
+                    Payment, checkout, or order actions
+                  </div>
+                  {!approvePayment && (
+                    <p className="mt-0.5 text-xs text-amber-700">
+                      Warning: the agent will perform payment or checkout actions without asking.
+                    </p>
+                  )}
+                </div>
+              </label>
+
+              <div className="border-t border-slate-100 pt-3">
+                <label className="flex items-start gap-3 text-sm">
+                  <input
+                    id="enable-notifications"
+                    type="checkbox"
+                    checked={enableNotifications}
+                    onChange={(e) => setEnableNotifications(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+                  />
+                  <div>
+                    <div className="font-medium text-slate-800">Desktop notifications</div>
+                    <p className="text-xs text-slate-500">
+                      Notify when waiting for approval, user input, or task completion while the app
+                      is unfocused.
+                    </p>
+                  </div>
+                </label>
               </div>
             </div>
 

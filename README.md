@@ -2,7 +2,7 @@
 
 A personal Windows desktop application that opens separate persistent Chrome profiles and performs browser automation tasks from natural-language commands.
 
-> **Current status:** Step 4 — model settings with encrypted API key storage, OpenAI-compatible agent loop, live step timeline, and task history.
+> **Current status:** Step 5 — human control: approval gates before sensitive actions, `ask_user` pause/resume, manual pause, and desktop notifications.
 
 ## Stack
 
@@ -32,36 +32,29 @@ npm run dev
 - `npm run preview` — Preview the built Electron app
 - `npm run rebuild:native` — Optional native rebuild of `better-sqlite3` via `@electron/rebuild`
 
-## How Profiles Work
+## Human Control: Approvals, Pause/Resume & Notifications (Step 5)
 
-1. Go to **Profiles** and click **New profile** to create an isolated profile (name + optional account label).
-2. Click **Open** to launch a dedicated Google Chrome window for that profile (or let **Run** auto-open it).
-3. **Manual first-login flow:** Sign in to your accounts directly inside that Chrome window, then close it. Cookies, local storage, and logins are saved in that profile's directory so future sessions stay logged in.
-4. Deleting a profile closes its Chrome window (if open) and permanently removes its folder and saved logins.
+### Approval Gates
+Before executing a tool call, the main process checks three configurable categories (all **ON** by default in **Settings → Approvals & Notifications**):
+- **Submit / Send / Post / Publish** (`submit`)
+- **Delete / Remove** (`delete`)
+- **Payment / Checkout / Order** (`payment`)
+
+Detection runs in the main process on `click` (keyword match or `isSubmit` button), `type(..., submit=true)` on non-search form fields, and `press_key Enter` when a matching non-search form element is focused. While waiting (`waiting_approval`), the Activity panel displays an approval card with **Approve once**, **Approve for this task** (applies to that category for the current task only), and **Reject** (returns a rejection tool result so the model chooses another path).
+
+### `ask_user` Pause & Resume
+When the model calls `ask_user(question)`, the task pauses with status `needs_user` and shows the question, an optional answer input, **Resume**, **Bring Chrome to front**, and **Stop**. After you complete the manual step in Chrome (e.g., CAPTCHA, OTP, login) and click **Resume**, the model receives your note (or a default completion message) plus a fresh snapshot of the page. Answer text is never stored in `task_steps` or logs.
+
+### Manual Pause
+Clicking **Pause** during a running task pauses execution at the next step checkpoint (after the current model or tool call finishes) with status `paused`. Waiting/paused time does not count against the `maxMinutes` budget.
+
+### Desktop Notifications
+When **Desktop notifications** is enabled in Settings and the app window is not focused, an OS notification is shown once per state entry for `waiting_approval`, `needs_user`, `completed`, and `failed`. Clicking the notification focuses the app window.
 
 ## Model Settings & API Key Security (Step 4)
 
-- **Settings** (stored in SQLite `settings`):
-  - Provider base URL (default `https://api.openai.com/v1`)
-  - Model name (default `gpt-6-luna`)
-  - Limits: max steps (default `25`, clamped `1–100`), max minutes (default `5`, clamped `1–30`), per-task cost cap USD (default `0.20`, clamped `0.01–10`)
-  - Pricing: input price per 1M tokens (default `$0.10`), output price per 1M tokens (default `$0.50`)
-- **API Key Storage:** Encrypted in the main process using Electron `safeStorage.encryptString` and stored as base64 in SQLite `settings`. If `safeStorage` is unavailable, saving is refused. The renderer never receives the full key (only `hasApiKey` and `apiKeyLast4`).
-
-## Agent Loop, Cost & Stop Conditions
-
-- **Cost calculation:** Accumulated per model call as `(prompt_tokens / 1,000,000) * inputPricePer1M + (completion_tokens / 1,000,000) * outputPricePer1M`. If the provider omits `usage`, tokens are estimated from character counts and flagged as estimated.
-- **Stop conditions:**
-  - `finish(result)` called → `completed`
-  - `ask_user(question)` called → `needs_user` (displays `"Waiting for you: …"`; used for CAPTCHA, OTP, login walls, or payments)
-  - User clicks **Stop** → `stopped` (aborts in-flight model call without closing Chrome)
-  - Reaches `maxSteps`, `maxMinutes`, `costCapUsd`, or 3 consecutive identical tool failures → `failed`
-
-## Page Snapshot & Browser Tools (Step 3)
-
-- `snapshot(profileId)` tags up to 120 visible interactive elements with `data-ba-ref` (`e1`, `e2`, …), masks password values, and caps `textSummary` at 4,000 chars (2,000 chars in model prompts).
-- Refs are invalidated on any new snapshot, navigation, or profile close.
-- `goto` permits only `http://`, `https://`, and `about:blank`.
+- **Settings** (stored in SQLite `settings`): provider base URL (default `https://api.openai.com/v1`), model name (default `gpt-6-luna`), limits (`maxSteps`, `maxMinutes`, `costCapUsd`), and token pricing (`inputPricePer1M`, `outputPricePer1M`).
+- **API Key Storage:** Encrypted in the main process via Electron `safeStorage.encryptString` and stored as base64 in SQLite. The renderer never receives the full key.
 
 ## Folder Structure
 

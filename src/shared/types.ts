@@ -39,6 +39,8 @@ export interface SnapshotElement {
   value?: string
   checked?: boolean
   disabled?: boolean
+  isSubmit?: boolean
+  focused?: boolean
   inViewport: boolean
 }
 
@@ -88,6 +90,10 @@ export interface AppSettings {
   costCapUsd: number
   inputPricePer1M: number
   outputPricePer1M: number
+  approveSubmit: boolean
+  approveDelete: boolean
+  approvePayment: boolean
+  enableNotifications: boolean
   hasApiKey: boolean
   apiKeyLast4: string | null
 }
@@ -100,6 +106,10 @@ export interface SettingsUpdateInput {
   costCapUsd: number
   inputPricePer1M: number
   outputPricePer1M: number
+  approveSubmit?: boolean
+  approveDelete?: boolean
+  approvePayment?: boolean
+  enableNotifications?: boolean
 }
 
 export type SettingsMutationResult =
@@ -110,7 +120,27 @@ export type TestConnectionResult =
   | { ok: true; modelFound: boolean | null; message: string }
   | { ok: false; error: string }
 
-export type TaskStatus = 'running' | 'completed' | 'needs_user' | 'stopped' | 'failed'
+export type TaskStatus =
+  | 'running'
+  | 'waiting_approval'
+  | 'needs_user'
+  | 'paused'
+  | 'completed'
+  | 'failed'
+  | 'stopped'
+
+export type ApprovalCategory = 'submit' | 'delete' | 'payment'
+export type ApprovalDecision = 'approve_once' | 'approve_task' | 'reject'
+
+export interface ApprovalRequest {
+  category: ApprovalCategory
+  categoryLabel: string
+  summary: string
+  elementName: string
+  url: string
+  toolName: string
+  screenshotPreviewDataUrl?: string
+}
 
 export interface TaskStepRecord {
   id: string
@@ -135,6 +165,30 @@ export interface TaskRecord {
 }
 
 export type TaskWithSteps = TaskRecord & { steps: TaskStepRecord[] }
+
+export interface ActiveTaskState {
+  taskId: string
+  profileId: string
+  profileName: string
+  goal: string
+  status: TaskStatus
+  steps: Array<{
+    stepIndex: number
+    tool: string
+    detail: string
+    ok: boolean
+    durationMs: number
+  }>
+  promptTokens: number
+  completionTokens: number
+  costUsd: number
+  costEstimated: boolean
+  latestScreenshotUrl?: string
+  pendingApproval?: ApprovalRequest
+  pendingQuestion?: string
+  result?: string
+  durationMs?: number
+}
 
 export type TaskEvent =
   | {
@@ -161,9 +215,33 @@ export type TaskEvent =
       createdAt: string
     }
   | {
+      type: 'waiting_approval'
+      taskId: string
+      approval: ApprovalRequest
+    }
+  | {
+      type: 'needs_user'
+      taskId: string
+      question: string
+    }
+  | {
+      type: 'paused'
+      taskId: string
+    }
+  | {
+      type: 'resumed'
+      taskId: string
+    }
+  | {
+      type: 'decision'
+      taskId: string
+      decision: string
+      detail: string
+    }
+  | {
       type: 'finished'
       taskId: string
-      status: Exclude<TaskStatus, 'running'>
+      status: 'completed' | 'failed' | 'stopped'
       result: string
       costUsd: number
       costEstimated: boolean
@@ -184,6 +262,7 @@ export interface BrowserAgentApi {
     delete: (id: string) => Promise<ActionResult>
     open: (id: string) => Promise<ActionResult>
     close: (id: string) => Promise<ActionResult>
+    focus: (id: string) => Promise<ActionResult>
     onStatusChanged: (callback: (event: ProfileStatusEvent) => void) => () => void
   }
   browser: {
@@ -217,6 +296,11 @@ export interface BrowserAgentApi {
   agent: {
     runTask: (profileId: string, goal: string) => Promise<RunTaskResult>
     stopTask: (taskId: string) => Promise<ActionResult>
+    pauseTask: (taskId: string) => Promise<ActionResult>
+    resumeTask: (taskId: string) => Promise<ActionResult>
+    resolveApproval: (taskId: string, decision: ApprovalDecision) => Promise<ActionResult>
+    answerUser: (taskId: string, answer?: string) => Promise<ActionResult>
+    getActiveState: (taskId?: string) => Promise<ActiveTaskState | null>
     onTaskEvent: (callback: (event: TaskEvent) => void) => () => void
   }
   tasks: {

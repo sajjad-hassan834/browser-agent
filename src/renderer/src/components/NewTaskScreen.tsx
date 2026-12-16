@@ -3,12 +3,21 @@ import {
   Activity,
   AlertCircle,
   CheckCircle2,
+  ExternalLink,
   HelpCircle,
+  Pause,
   Play,
+  ShieldAlert,
   Square,
   XCircle
 } from 'lucide-react'
-import type { CostMode, Profile, TaskStatus } from '@shared/types'
+import type {
+  ActiveTaskState,
+  ApprovalDecision,
+  CostMode,
+  Profile,
+  TaskStatus
+} from '@shared/types'
 import { ManualBrowserTestPanel } from './ManualBrowserTestPanel'
 
 const COST_MODES: Array<{ id: CostMode; label: string; description: string }> = [
@@ -23,32 +32,12 @@ const EXAMPLE_COMMANDS = [
   'Open GitHub notifications and list pull requests waiting for my review.'
 ]
 
-interface TimelineStep {
-  stepIndex: number
-  tool: string
-  detail: string
-  ok: boolean
-  durationMs: number
-}
-
-interface ActiveTimeline {
-  taskId: string
-  goal: string
-  status: TaskStatus
-  steps: TimelineStep[]
-  promptTokens: number
-  completionTokens: number
-  costUsd: number
-  costEstimated: boolean
-  latestScreenshotUrl?: string
-  result?: string
-  durationMs?: number
-}
-
 const STATUS_BADGE: Record<TaskStatus, { label: string; className: string }> = {
   running: { label: 'Running', className: 'bg-blue-50 text-blue-700' },
-  completed: { label: 'Completed', className: 'bg-emerald-50 text-emerald-700' },
+  waiting_approval: { label: 'Approval needed', className: 'bg-amber-50 text-amber-800' },
   needs_user: { label: 'Waiting for you', className: 'bg-amber-50 text-amber-800' },
+  paused: { label: 'Paused', className: 'bg-slate-100 text-slate-700' },
+  completed: { label: 'Completed', className: 'bg-emerald-50 text-emerald-700' },
   stopped: { label: 'Stopped', className: 'bg-slate-100 text-slate-700' },
   failed: { label: 'Failed', className: 'bg-red-50 text-red-700' }
 }
@@ -60,7 +49,9 @@ export function NewTaskScreen(): React.JSX.Element {
   const [selectedProfileId, setSelectedProfileId] = useState('')
   const [hasApiKey, setHasApiKey] = useState(false)
   const [runError, setRunError] = useState<string | null>(null)
-  const [timeline, setTimeline] = useState<ActiveTimeline | null>(null)
+  const [timeline, setTimeline] = useState<ActiveTaskState | null>(null)
+  const [decisionBusy, setDecisionBusy] = useState(false)
+  const [userAnswer, setUserAnswer] = useState('')
 
   useEffect(() => {
     let active = true
@@ -84,6 +75,15 @@ export function NewTaskScreen(): React.JSX.Element {
       })
       .catch(() => {})
 
+    window.api.agent
+      .getActiveState()
+      .then((state) => {
+        if (active && state) {
+          setTimeline(state)
+        }
+      })
+      .catch(() => {})
+
     const unsubProfile = window.api.profiles.onStatusChanged((event) => {
       setProfiles((prev) =>
         prev.map((p) =>
@@ -100,8 +100,12 @@ export function NewTaskScreen(): React.JSX.Element {
 
     const unsubTask = window.api.agent.onTaskEvent((event) => {
       if (event.type === 'started') {
+        setDecisionBusy(false)
+        setUserAnswer('')
         setTimeline({
           taskId: event.taskId,
+          profileId: event.profileId,
+          profileName: event.profileName,
           goal: event.goal,
           status: 'running',
           steps: [],
@@ -132,7 +136,40 @@ export function NewTaskScreen(): React.JSX.Element {
             latestScreenshotUrl: event.screenshotPreviewDataUrl ?? prev.latestScreenshotUrl
           }
         })
+      } else if (event.type === 'waiting_approval') {
+        setDecisionBusy(false)
+        setTimeline((prev) =>
+          prev && prev.taskId === event.taskId
+            ? { ...prev, status: 'waiting_approval', pendingApproval: event.approval }
+            : prev
+        )
+      } else if (event.type === 'needs_user') {
+        setDecisionBusy(false)
+        setUserAnswer('')
+        setTimeline((prev) =>
+          prev && prev.taskId === event.taskId
+            ? { ...prev, status: 'needs_user', pendingQuestion: event.question }
+            : prev
+        )
+      } else if (event.type === 'paused') {
+        setDecisionBusy(false)
+        setTimeline((prev) =>
+          prev && prev.taskId === event.taskId ? { ...prev, status: 'paused' } : prev
+        )
+      } else if (event.type === 'resumed') {
+        setDecisionBusy(false)
+        setTimeline((prev) =>
+          prev && prev.taskId === event.taskId
+            ? {
+                ...prev,
+                status: 'running',
+                pendingApproval: undefined,
+                pendingQuestion: undefined
+              }
+            : prev
+        )
       } else if (event.type === 'finished') {
+        setDecisionBusy(false)
         setTimeline((prev) => {
           if (!prev || prev.taskId !== event.taskId) return prev
           return {
@@ -143,7 +180,9 @@ export function NewTaskScreen(): React.JSX.Element {
             costEstimated: event.costEstimated,
             promptTokens: event.promptTokens,
             completionTokens: event.completionTokens,
-            durationMs: event.durationMs
+            durationMs: event.durationMs,
+            pendingApproval: undefined,
+            pendingQuestion: undefined
           }
         })
       }
@@ -157,13 +196,17 @@ export function NewTaskScreen(): React.JSX.Element {
   }, [])
 
   const selectedProfile = profiles.find((p) => p.id === selectedProfileId)
-  const isRunning = timeline?.status === 'running'
+  const isActiveTask =
+    timeline?.status === 'running' ||
+    timeline?.status === 'waiting_approval' ||
+    timeline?.status === 'needs_user' ||
+    timeline?.status === 'paused'
 
   let disabledHint: string | null = null
   if (!selectedProfile) disabledHint = 'Create and select a profile first.'
   else if (!hasApiKey) disabledHint = 'Add your model API key in Settings first.'
   else if (!command.trim()) disabledHint = 'Describe a task to run.'
-  else if (isRunning) disabledHint = 'A task is currently running.'
+  else if (isActiveTask) disabledHint = 'A task is currently active.'
 
   const canRun = disabledHint === null
 
@@ -177,8 +220,42 @@ export function NewTaskScreen(): React.JSX.Element {
   }
 
   async function handleStop(): Promise<void> {
-    if (!timeline) return
+    if (!timeline || decisionBusy) return
+    setDecisionBusy(true)
     await window.api.agent.stopTask(timeline.taskId)
+    setDecisionBusy(false)
+  }
+
+  async function handlePause(): Promise<void> {
+    if (!timeline || decisionBusy) return
+    setDecisionBusy(true)
+    await window.api.agent.pauseTask(timeline.taskId)
+    setDecisionBusy(false)
+  }
+
+  async function handleResumePause(): Promise<void> {
+    if (!timeline || decisionBusy) return
+    setDecisionBusy(true)
+    await window.api.agent.resumeTask(timeline.taskId)
+    setDecisionBusy(false)
+  }
+
+  async function handleApproval(decision: ApprovalDecision): Promise<void> {
+    if (!timeline || decisionBusy) return
+    setDecisionBusy(true)
+    await window.api.agent.resolveApproval(timeline.taskId, decision)
+  }
+
+  async function handleAnswerUser(): Promise<void> {
+    if (!timeline || decisionBusy) return
+    setDecisionBusy(true)
+    await window.api.agent.answerUser(timeline.taskId, userAnswer)
+  }
+
+  async function handleBringChromeToFront(): Promise<void> {
+    const pid = timeline?.profileId ?? selectedProfile?.id
+    if (!pid) return
+    await window.api.profiles.focus(pid)
   }
 
   async function handleOpenProfile(profileId: string): Promise<void> {
@@ -329,14 +406,14 @@ export function NewTaskScreen(): React.JSX.Element {
 
       {/* Live Activity Timeline */}
       <aside className="flex w-full flex-col border-t border-slate-200 bg-white md:w-80 md:border-t-0 md:border-l lg:w-96">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+        <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-5 py-4">
           <div className="flex items-center gap-2">
             <Activity className="h-4 w-4 text-slate-500" />
             <h2 className="text-sm font-semibold text-slate-900">Activity</h2>
           </div>
 
           {timeline && (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <span
                 className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${STATUS_BADGE[timeline.status].className}`}
               >
@@ -345,8 +422,20 @@ export function NewTaskScreen(): React.JSX.Element {
               {timeline.status === 'running' && (
                 <button
                   type="button"
+                  disabled={decisionBusy}
+                  onClick={() => void handlePause()}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  <Pause className="h-3 w-3" />
+                  Pause
+                </button>
+              )}
+              {isActiveTask && (
+                <button
+                  type="button"
+                  disabled={decisionBusy}
                   onClick={() => void handleStop()}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-red-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-red-700"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-red-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-red-700 disabled:opacity-50"
                 >
                   <Square className="h-3 w-3" />
                   Stop
@@ -379,6 +468,130 @@ export function NewTaskScreen(): React.JSX.Element {
                 </span>
               </span>
             </div>
+
+            {/* Approval Card */}
+            {timeline.status === 'waiting_approval' && timeline.pendingApproval && (
+              <div className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-semibold">
+                    <ShieldAlert className="h-4 w-4 text-amber-700" />
+                    <span>Approval required</span>
+                  </div>
+                  <span className="rounded bg-amber-200/70 px-1.5 py-0.5 text-[10px] font-medium text-amber-900">
+                    {timeline.pendingApproval.categoryLabel}
+                  </span>
+                </div>
+
+                <p className="text-sm font-medium text-slate-900">
+                  {timeline.pendingApproval.summary}
+                </p>
+
+                <div className="space-y-0.5 text-[11px] text-amber-900/80">
+                  <div>Element: {timeline.pendingApproval.elementName}</div>
+                  <div className="truncate font-mono">{timeline.pendingApproval.url}</div>
+                </div>
+
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={decisionBusy}
+                    onClick={() => void handleApproval('approve_once')}
+                    className="cursor-pointer rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Approve once
+                  </button>
+                  <button
+                    type="button"
+                    disabled={decisionBusy}
+                    onClick={() => void handleApproval('approve_task')}
+                    className="cursor-pointer rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Approve for this task
+                  </button>
+                  <button
+                    type="button"
+                    disabled={decisionBusy}
+                    onClick={() => void handleApproval('reject')}
+                    className="cursor-pointer rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Reject
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* ask_user Card */}
+            {timeline.status === 'needs_user' && timeline.pendingQuestion && (
+              <div className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950">
+                <div className="flex items-center gap-1.5 font-semibold">
+                  <HelpCircle className="h-4 w-4 text-amber-700" />
+                  <span>Waiting for you:</span>
+                </div>
+                <p className="text-sm text-slate-900">{timeline.pendingQuestion}</p>
+
+                <div className="space-y-1.5">
+                  <input
+                    type="text"
+                    value={userAnswer}
+                    onChange={(e) => setUserAnswer(e.target.value)}
+                    placeholder="Optional note or answer…"
+                    className="w-full rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                  <p className="text-[11px] text-amber-900">
+                    Do not type passwords or OTP codes here — enter them directly in Chrome.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={decisionBusy}
+                    onClick={() => void handleAnswerUser()}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    Resume
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleBringChromeToFront()}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Bring Chrome to front
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Manual Pause Card */}
+            {timeline.status === 'paused' && (
+              <div className="space-y-3 rounded-xl border border-slate-300 bg-slate-100 p-4 text-xs text-slate-800">
+                <div className="font-semibold">Task paused</div>
+                <p className="text-slate-600">
+                  No model calls or browser actions will run until you resume.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={decisionBusy}
+                    onClick={() => void handleResumePause()}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    Resume
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleBringChromeToFront()}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Bring Chrome to front
+                  </button>
+                </div>
+              </div>
+            )}
 
             {timeline.latestScreenshotUrl && (
               <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
@@ -415,26 +628,17 @@ export function NewTaskScreen(): React.JSX.Element {
               ))}
             </div>
 
-            {timeline.status !== 'running' && timeline.result !== undefined && (
+            {!isActiveTask && timeline.result !== undefined && (
               <div
                 className={`rounded-xl border p-4 text-xs ${
-                  timeline.status === 'needs_user'
-                    ? 'border-amber-200 bg-amber-50 text-amber-950'
-                    : timeline.status === 'completed'
-                      ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
-                      : timeline.status === 'stopped'
-                        ? 'border-slate-200 bg-slate-100 text-slate-800'
-                        : 'border-red-200 bg-red-50 text-red-900'
+                  timeline.status === 'completed'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+                    : timeline.status === 'stopped'
+                      ? 'border-slate-200 bg-slate-100 text-slate-800'
+                      : 'border-red-200 bg-red-50 text-red-900'
                 }`}
               >
-                <div className="flex items-center gap-1.5 font-semibold">
-                  {timeline.status === 'needs_user' && <HelpCircle className="h-4 w-4" />}
-                  <span>
-                    {timeline.status === 'needs_user'
-                      ? 'Waiting for you:'
-                      : STATUS_BADGE[timeline.status].label}
-                  </span>
-                </div>
+                <div className="font-semibold">{STATUS_BADGE[timeline.status].label}</div>
                 <p className="mt-1.5 whitespace-pre-wrap text-sm">{timeline.result}</p>
                 <div className="mt-3 flex items-center justify-between border-t border-black/10 pt-2 text-[11px] opacity-75">
                   <span>

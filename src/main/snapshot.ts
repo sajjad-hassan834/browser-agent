@@ -96,6 +96,8 @@ export async function collectPageSnapshot(
       value?: string
       checked?: boolean
       disabled?: boolean
+      isSubmit?: boolean
+      focused?: boolean
       inViewport: boolean
     }
 
@@ -182,6 +184,16 @@ export async function collectPageSnapshot(
           ? true
           : undefined
 
+      const isSubmit =
+        (tag === 'input' && inputType === 'submit') ||
+        (tag === 'button' &&
+          ((el as HTMLButtonElement).type === 'submit' ||
+            (!el.getAttribute('type') && el.closest('form') !== null)))
+          ? true
+          : undefined
+
+      const focused = el === document.activeElement ? true : undefined
+
       const rect = el.getBoundingClientRect()
       const inViewport =
         rect.bottom > 0 &&
@@ -205,6 +217,8 @@ export async function collectPageSnapshot(
         value,
         checked,
         disabled,
+        isSubmit,
+        focused,
         inViewport
       })
     }
@@ -230,6 +244,8 @@ export async function collectPageSnapshot(
       if (item.value !== undefined) entry.value = item.value
       if (item.checked !== undefined) entry.checked = item.checked
       if (item.disabled !== undefined) entry.disabled = item.disabled
+      if (item.isSubmit) entry.isSubmit = true
+      if (item.focused) entry.focused = true
       return entry
     })
 

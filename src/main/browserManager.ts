@@ -118,6 +118,19 @@ export class BrowserManager {
     }
   }
 
+  async focusProfile(profileId: string): Promise<ActionResult> {
+    const active = this.getActivePage(profileId)
+    if (!active.ok) {
+      return { ok: false, error: active.error }
+    }
+    try {
+      await active.page.bringToFront()
+      return { ok: true }
+    } catch {
+      return { ok: false, error: 'Failed to bring Chrome window to front.' }
+    }
+  }
+
   async openProfile(profileId: string): Promise<ActionResult> {
     if (typeof profileId !== 'string' || !profileId) {
       return { ok: false, error: 'Profile ID is required.' }

@@ -4,8 +4,10 @@ import type { TaskRecord, TaskStatus, TaskWithSteps } from '@shared/types'
 
 const STATUS_BADGE: Record<TaskStatus, { label: string; className: string }> = {
   running: { label: 'Running', className: 'bg-blue-50 text-blue-700' },
-  completed: { label: 'Completed', className: 'bg-emerald-50 text-emerald-700' },
+  waiting_approval: { label: 'Waiting approval', className: 'bg-amber-50 text-amber-800' },
   needs_user: { label: 'Needs user', className: 'bg-amber-50 text-amber-800' },
+  paused: { label: 'Paused', className: 'bg-slate-100 text-slate-700' },
+  completed: { label: 'Completed', className: 'bg-emerald-50 text-emerald-700' },
   stopped: { label: 'Stopped', className: 'bg-slate-100 text-slate-700' },
   failed: { label: 'Failed', className: 'bg-red-50 text-red-700' }
 }
