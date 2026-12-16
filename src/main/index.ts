@@ -5,6 +5,7 @@ import icon from '../../resources/icon.png?asset'
 import { ensureAppPaths } from './paths'
 import { initDatabase, closeDatabase } from './db'
 import { BrowserManager } from './browserManager'
+import { BrowserTools } from './browserTools'
 import { registerIpcHandlers } from './ipc'
 
 let browserManager: BrowserManager | null = null
@@ -54,7 +55,8 @@ app.whenReady().then(() => {
   const paths = ensureAppPaths()
   const db = initDatabase(paths.dbPath)
   browserManager = new BrowserManager(db, paths)
-  registerIpcHandlers(db, paths, browserManager)
+  const browserTools = new BrowserTools(browserManager, paths)
+  registerIpcHandlers(db, paths, browserManager, browserTools)
 
   createWindow()
 

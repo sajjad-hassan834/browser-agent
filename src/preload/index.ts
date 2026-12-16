@@ -22,6 +22,27 @@ const api: BrowserAgentApi = {
         ipcRenderer.removeListener(IPC_CHANNELS.PROFILES_STATUS_CHANGED, listener)
       }
     }
+  },
+  browser: {
+    snapshot: (profileId: string) => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_SNAPSHOT, profileId),
+    goto: (profileId: string, url: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_GOTO, profileId, url),
+    click: (profileId: string, ref: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_CLICK, profileId, ref),
+    type: (profileId: string, ref: string, text: string, submit?: boolean) =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_TYPE, profileId, ref, text, submit),
+    select: (profileId: string, ref: string, value: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_SELECT, profileId, ref, value),
+    pressKey: (profileId: string, key: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_PRESS_KEY, profileId, key),
+    scroll: (profileId: string, direction: 'up' | 'down', amount?: 'page' | 'half') =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_SCROLL, profileId, direction, amount),
+    wait: (profileId: string, seconds: number) =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_WAIT, profileId, seconds),
+    extractText: (profileId: string, maxChars?: number) =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_EXTRACT_TEXT, profileId, maxChars),
+    screenshot: (profileId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_SCREENSHOT, profileId)
   }
 }
 

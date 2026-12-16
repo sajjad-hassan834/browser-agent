@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3'
 import { BrowserWindow } from 'electron'
 import { existsSync, mkdirSync } from 'fs'
 import { resolve } from 'path'
-import { chromium, type BrowserContext } from 'playwright-core'
+import { chromium, type BrowserContext, type Page } from 'playwright-core'
 import { IPC_CHANNELS } from '../shared/ipc'
 import type { ActionResult, Profile, ProfileStatus, ProfileStatusEvent } from '../shared/types'
 import type { AppPaths } from './paths'
@@ -18,15 +18,17 @@ import {
 interface OpenContextEntry {
   context: BrowserContext
   openedAt: string
+  activePage: Page | null
 }
 
 function formatLaunchError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err)
   const lower = msg.toLowerCase()
   if (
-    lower.includes('executable doesn\'t exist') ||
+    lower.includes("executable doesn't exist") ||
     lower.includes('chromium distribution') ||
-    lower.includes('chrome') && (lower.includes('not found') || lower.includes('enoent') || lower.includes('failed to find'))
+    (lower.includes('chrome') &&
+      (lower.includes('not found') || lower.includes('enoent') || lower.includes('failed to find')))
   ) {
     return 'Google Chrome was not found on this PC. Install Chrome and try again.'
   }
@@ -36,11 +38,25 @@ function formatLaunchError(err: unknown): string {
 export class BrowserManager {
   private readonly openContexts = new Map<string, OpenContextEntry>()
   private readonly statuses = new Map<string, ProfileStatus>()
+  private readonly onNavigateCallbacks = new Set<(profileId: string) => void>()
 
   constructor(
     private readonly db: Database.Database,
     private readonly paths: AppPaths
   ) {}
+
+  onPageNavigated(cb: (profileId: string) => void): () => void {
+    this.onNavigateCallbacks.add(cb)
+    return () => {
+      this.onNavigateCallbacks.delete(cb)
+    }
+  }
+
+  private notifyPageNavigated(profileId: string): void {
+    for (const cb of this.onNavigateCallbacks) {
+      cb(profileId)
+    }
+  }
 
   getStatus(profileId: string): ProfileStatus {
     return this.statuses.get(profileId) ?? 'closed'
@@ -52,6 +68,44 @@ export class BrowserManager {
 
   hasOpenProfiles(): boolean {
     return this.openContexts.size > 0
+  }
+
+  getActivePage(
+    profileId: string
+  ): { ok: true; page: Page; profileName: string } | { ok: false; error: string } {
+    if (typeof profileId !== 'string' || !profileId) {
+      return { ok: false, error: 'Profile ID is required.' }
+    }
+    const row = getProfileRow(this.db, profileId)
+    if (!row) {
+      return { ok: false, error: 'Profile not found.' }
+    }
+    const entry = this.openContexts.get(profileId)
+    if (!entry) {
+      return { ok: false, error: 'Profile is not open. Open it first.' }
+    }
+    if (!entry.activePage || entry.activePage.isClosed()) {
+      const fallback = entry.context.pages().find((p) => !p.isClosed()) ?? null
+      entry.activePage = fallback
+    }
+    if (!entry.activePage) {
+      return { ok: false, error: 'Profile has no open page.' }
+    }
+    return { ok: true, page: entry.activePage, profileName: row.name }
+  }
+
+  private attachPageListeners(profileId: string, entry: OpenContextEntry, page: Page): void {
+    page.on('close', () => {
+      if (entry.activePage === page) {
+        entry.activePage = entry.context.pages().find((p) => !p.isClosed() && p !== page) ?? null
+        this.notifyPageNavigated(profileId)
+      }
+    })
+    page.on('domcontentloaded', () => {
+      if (entry.activePage === page) {
+        this.notifyPageNavigated(profileId)
+      }
+    })
   }
 
   private setStatus(profileId: string, status: ProfileStatus, lastUsedAt?: string | null): void {
@@ -77,9 +131,12 @@ export class BrowserManager {
     const existing = this.openContexts.get(profileId)
     if (existing) {
       try {
-        const pages = existing.context.pages()
-        const targetPage = pages.length > 0 ? pages[pages.length - 1] : await existing.context.newPage()
-        await targetPage.bringToFront()
+        if (!existing.activePage || existing.activePage.isClosed()) {
+          const pages = existing.context.pages().filter((p) => !p.isClosed())
+          existing.activePage =
+            pages.length > 0 ? pages[pages.length - 1] : await existing.context.newPage()
+        }
+        await existing.activePage.bringToFront()
         return { ok: true }
       } catch {
         return { ok: false, error: 'Failed to focus existing browser window.' }
@@ -98,7 +155,9 @@ export class BrowserManager {
     }
 
     if (!existsSync(profileFolder)) {
-      console.warn(`[browser] Profile folder missing on disk for ${profileId}; recreating ${profileFolder}`)
+      console.warn(
+        `[browser] Profile folder missing on disk for ${profileId}; recreating ${profileFolder}`
+      )
       mkdirSync(profileFolder, { recursive: true })
     }
 
@@ -117,13 +176,31 @@ export class BrowserManager {
         args: ['--no-first-run', '--no-default-browser-check']
       })
 
+      const initialPage = context.pages()[0] ?? (await context.newPage())
       const openedAt = new Date().toISOString()
-      this.openContexts.set(profileId, { context, openedAt })
+      const entry: OpenContextEntry = {
+        context,
+        openedAt,
+        activePage: initialPage
+      }
+
+      for (const page of context.pages()) {
+        this.attachPageListeners(profileId, entry, page)
+      }
+
+      context.on('page', (newPage) => {
+        entry.activePage = newPage
+        this.attachPageListeners(profileId, entry, newPage)
+        this.notifyPageNavigated(profileId)
+      })
+
+      this.openContexts.set(profileId, entry)
       touchProfileLastUsed(this.db, profileId, openedAt)
       this.setStatus(profileId, 'open', openedAt)
 
       context.on('close', () => {
         this.openContexts.delete(profileId)
+        this.notifyPageNavigated(profileId)
         const closedAt = new Date().toISOString()
         try {
           if (getProfileRow(this.db, profileId)) {
@@ -199,6 +276,7 @@ export class BrowserManager {
     const result = deleteProfileData(this.db, this.paths.profilesDir, profileId)
     if (result.ok) {
       this.statuses.delete(profileId)
+      this.notifyPageNavigated(profileId)
     }
     return result
   }

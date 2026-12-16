@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Play, Activity } from 'lucide-react'
 import type { CostMode, Profile } from '@shared/types'
+import { ManualBrowserTestPanel } from './ManualBrowserTestPanel'
 
 const COST_MODES: Array<{ id: CostMode; label: string; description: string }> = [
   { id: 'economy', label: 'Economy', description: 'Lower cost, faster model' },
@@ -36,10 +37,32 @@ export function NewTaskScreen(): React.JSX.Element {
       .catch(() => {
         // Keep empty state on failure
       })
+
+    const unsubscribe = window.api.profiles.onStatusChanged((event) => {
+      setProfiles((prev) =>
+        prev.map((p) =>
+          p.id === event.profileId
+            ? {
+                ...p,
+                status: event.status,
+                lastUsedAt: event.lastUsedAt !== undefined ? event.lastUsedAt : p.lastUsedAt
+              }
+            : p
+        )
+      )
+    })
+
     return () => {
       active = false
+      unsubscribe()
     }
   }, [])
+
+  const selectedProfile = profiles.find((p) => p.id === selectedProfileId)
+
+  async function handleOpenProfile(profileId: string): Promise<void> {
+    await window.api.profiles.open(profileId)
+  }
 
   return (
     <div className="flex h-full flex-col md:flex-row">
@@ -142,6 +165,8 @@ export function NewTaskScreen(): React.JSX.Element {
               </button>
             </div>
           </div>
+
+          <ManualBrowserTestPanel profile={selectedProfile} onOpenProfile={handleOpenProfile} />
 
           <div className="space-y-2">
             <div className="text-xs font-medium uppercase tracking-wider text-slate-400">

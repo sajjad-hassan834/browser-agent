@@ -6,5 +6,15 @@ export const IPC_CHANNELS = {
   PROFILES_DELETE: 'profiles:delete',
   PROFILES_OPEN: 'profiles:open',
   PROFILES_CLOSE: 'profiles:close',
-  PROFILES_STATUS_CHANGED: 'profiles:statusChanged'
+  PROFILES_STATUS_CHANGED: 'profiles:statusChanged',
+  BROWSER_SNAPSHOT: 'browser:snapshot',
+  BROWSER_GOTO: 'browser:goto',
+  BROWSER_CLICK: 'browser:click',
+  BROWSER_TYPE: 'browser:type',
+  BROWSER_SELECT: 'browser:select',
+  BROWSER_PRESS_KEY: 'browser:pressKey',
+  BROWSER_SCROLL: 'browser:scroll',
+  BROWSER_WAIT: 'browser:wait',
+  BROWSER_EXTRACT_TEXT: 'browser:extractText',
+  BROWSER_SCREENSHOT: 'browser:screenshot'
 } as const
