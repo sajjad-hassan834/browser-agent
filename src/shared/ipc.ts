@@ -7,6 +7,7 @@ export const IPC_CHANNELS = {
   PROFILES_OPEN: 'profiles:open',
   PROFILES_CLOSE: 'profiles:close',
   PROFILES_FOCUS: 'profiles:focus',
+  PROFILES_SET_ALLOWLIST: 'profiles:setAllowlist',
   PROFILES_STATUS_CHANGED: 'profiles:statusChanged',
   BROWSER_SNAPSHOT: 'browser:snapshot',
   BROWSER_GOTO: 'browser:goto',
@@ -17,6 +18,7 @@ export const IPC_CHANNELS = {
   BROWSER_SCROLL: 'browser:scroll',
   BROWSER_WAIT: 'browser:wait',
   BROWSER_EXTRACT_TEXT: 'browser:extractText',
+  BROWSER_EXTRACT_TABLE: 'browser:extractTable',
   BROWSER_SCREENSHOT: 'browser:screenshot',
   SETTINGS_GET: 'settings:get',
   SETTINGS_UPDATE: 'settings:update',
@@ -24,6 +26,7 @@ export const IPC_CHANNELS = {
   SETTINGS_CLEAR_API_KEY: 'settings:clearApiKey',
   SETTINGS_TEST_CONNECTION: 'settings:testConnection',
   AGENT_RUN_TASK: 'agent:runTask',
+  AGENT_RETRY_TASK: 'agent:retryTask',
   AGENT_STOP_TASK: 'agent:stopTask',
   AGENT_PAUSE_TASK: 'agent:pauseTask',
   AGENT_RESUME_TASK: 'agent:resumeTask',
@@ -32,5 +35,10 @@ export const IPC_CHANNELS = {
   AGENT_GET_ACTIVE_STATE: 'agent:getActiveState',
   AGENT_TASK_EVENT: 'agent:taskEvent',
   TASKS_LIST: 'tasks:list',
-  TASKS_GET: 'tasks:get'
+  TASKS_GET: 'tasks:get',
+  TASKS_USAGE_SUMMARY: 'tasks:usageSummary',
+  DOWNLOADS_LIST: 'downloads:list',
+  DOWNLOADS_OPEN_FILE: 'downloads:openFile',
+  DOWNLOADS_OPEN_FOLDER: 'downloads:openFolder',
+  FILES_PICK_ATTACHMENTS: 'files:pickAttachments'
 } as const

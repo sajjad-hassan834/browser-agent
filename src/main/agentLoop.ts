@@ -17,10 +17,21 @@ import type {
 import { IPC_CHANNELS } from '../shared/ipc'
 import type { BrowserManager } from './browserManager'
 import type { BrowserTools } from './browserTools'
+import {
+  listDownloads,
+  resolveAttachmentTokens,
+  type StoredAttachment
+} from './downloads'
 import { callChatCompletions, type ChatMessage, type ToolDefinition } from './modelClient'
-import { getProfileRow } from './profiles'
+import { getProfileRow, isDomainAllowed, toProfile } from './profiles'
 import { getDecryptedApiKey, getSettings } from './settings'
-import { createTaskRow, finishTaskRow, insertTaskStepRow, updateTaskStatus } from './tasks'
+import {
+  createTaskRow,
+  finishTaskRow,
+  getTaskWithSteps,
+  insertTaskStepRow,
+  updateTaskStatus
+} from './tasks'
 
 const ACTION_TOOLS = new Set(['goto', 'click', 'type', 'select', 'press_key', 'scroll'])
 
@@ -33,7 +44,9 @@ const SEARCH_RE = /\b(search|find|query|filter|lookup)\b/i
 const CATEGORY_LABELS: Record<ApprovalCategory, string> = {
   submit: 'Submit / Send / Post',
   delete: 'Delete / Remove',
-  payment: 'Payment / Checkout'
+  payment: 'Payment / Checkout',
+  upload: 'File Upload',
+  domain: 'Outside Allowed Domains'
 }
 
 const SYSTEM_PROMPT = `You are Browser Agent, an autonomous assistant controlling a real Google Chrome browser through tools.
@@ -46,7 +59,9 @@ Rules:
 5. If you encounter a CAPTCHA, OTP, 2FA prompt, login wall, payment step, or anything requiring human input, call ask_user(question) with a clear question instead of guessing.
 6. Never type passwords or OTP codes even if they appear in the goal — call ask_user instead.
 7. Never repeat secrets in your result.
-8. Be economical with steps.`
+8. If the user attached files to this task, they are listed by index in the initial message. Use upload_file(ref, attachmentIndex) only when the goal requires uploading a file. Never invent filesystem paths.
+9. If this profile has an allowed-domains list, stay within those domains unless approved.
+10. Be economical with steps.`
 
 const AGENT_TOOLS: ToolDefinition[] = [
   {
@@ -167,6 +182,46 @@ const AGENT_TOOLS: ToolDefinition[] = [
   {
     type: 'function',
     function: {
+      name: 'extract_table',
+      description: 'Extract the largest HTML table (or table containing ref) to a CSV file and return a preview.',
+      parameters: {
+        type: 'object',
+        properties: {
+          ref: { type: 'string', description: 'Optional element ref inside the target table.' },
+          max_rows: { type: 'number', description: 'Optional row cap (default 500).' }
+        }
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_downloads',
+      description: 'List recent downloaded files for this profile (metadata only).',
+      parameters: {
+        type: 'object',
+        properties: {}
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'upload_file',
+      description: 'Upload one of the user-attached files by attachmentIndex to a file input ref.',
+      parameters: {
+        type: 'object',
+        properties: {
+          ref: { type: 'string', description: 'Element ref of the file input or upload button.' },
+          attachmentIndex: { type: 'number', description: '0-based index of the attached file.' }
+        },
+        required: ['ref', 'attachmentIndex']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
       name: 'screenshot',
       description: 'Save a local screenshot of the current page.',
       parameters: {
@@ -265,6 +320,8 @@ function matchCategory(text: string): ApprovalCategory | null {
 function isCategoryEnabled(category: ApprovalCategory, settings: AppSettings): boolean {
   if (category === 'payment') return settings.approvePayment
   if (category === 'delete') return settings.approveDelete
+  if (category === 'upload') return settings.approveUpload
+  if (category === 'domain') return true
   return settings.approveSubmit
 }
 
@@ -273,6 +330,8 @@ function detectApproval(params: {
   args: Record<string, unknown>
   elementsMap: Map<string, SnapshotElement>
   currentUrl: string
+  allowedDomains: string[]
+  attachments: StoredAttachment[]
   settings: AppSettings
   approvedCategories: Set<ApprovalCategory>
   latestScreenshotUrl?: string
@@ -282,15 +341,65 @@ function detectApproval(params: {
     args,
     elementsMap,
     currentUrl,
+    allowedDomains,
+    attachments,
     settings,
     approvedCategories,
     latestScreenshotUrl
   } = params
   const host = safeHostname(currentUrl)
 
+  if (toolName === 'goto' && typeof args.url === 'string' && allowedDomains.length > 0) {
+    const raw = args.url.trim()
+    const normalized = /^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(raw) ? raw : `https://${raw}`
+    const check = isDomainAllowed(normalized, allowedDomains)
+    if (!check.allowed && !approvedCategories.has('domain')) {
+      return {
+        category: 'domain',
+        categoryLabel: CATEGORY_LABELS.domain,
+        summary: `Agent wants to go to ${check.host}, which is outside this profile's allowed domains`,
+        elementName: check.host,
+        url: normalized,
+        toolName,
+        screenshotPreviewDataUrl: latestScreenshotUrl
+      }
+    }
+  }
+
+  if (toolName === 'upload_file') {
+    const idx = typeof args.attachmentIndex === 'number' ? args.attachmentIndex : -1
+    const att = Number.isInteger(idx) && idx >= 0 && idx < attachments.length ? attachments[idx] : null
+    if (att && settings.approveUpload && !approvedCategories.has('upload')) {
+      return {
+        category: 'upload',
+        categoryLabel: CATEGORY_LABELS.upload,
+        summary: `Upload ${att.name} to ${host}`,
+        elementName: att.name,
+        url: currentUrl,
+        toolName,
+        screenshotPreviewDataUrl: latestScreenshotUrl
+      }
+    }
+    return null
+  }
+
   if (toolName === 'click' && typeof args.ref === 'string') {
     const el = elementsMap.get(args.ref.trim())
     if (!el) return null
+    if (el.href && allowedDomains.length > 0) {
+      const check = isDomainAllowed(el.href, allowedDomains)
+      if (!check.allowed && !approvedCategories.has('domain')) {
+        return {
+          category: 'domain',
+          categoryLabel: CATEGORY_LABELS.domain,
+          summary: `Agent wants to go to ${check.host}, which is outside this profile's allowed domains`,
+          elementName: el.name || check.host,
+          url: el.href,
+          toolName,
+          screenshotPreviewDataUrl: latestScreenshotUrl
+        }
+      }
+    }
     const combinedText = [el.name, el.placeholder].filter(Boolean).join(' ')
     let category = matchCategory(combinedText)
     if (!category && el.isSubmit) {
@@ -443,14 +552,15 @@ export class AgentLoop {
     return this.lastTaskState ? { ...this.lastTaskState } : null
   }
 
-  runTask(profileId: unknown, rawGoal: unknown): RunTaskResult {
+  runTask(profileId: unknown, rawGoal: unknown, attachmentTokens?: unknown): RunTaskResult {
     if (typeof profileId !== 'string' || !profileId) {
       return { ok: false, error: 'Select a browser profile first.' }
     }
-    const profile = getProfileRow(this.db, profileId)
-    if (!profile) {
+    const profileRow = getProfileRow(this.db, profileId)
+    if (!profileRow) {
       return { ok: false, error: 'Selected profile was not found.' }
     }
+    const profile = toProfile(profileRow)
 
     if (typeof rawGoal !== 'string' || !rawGoal.trim()) {
       return { ok: false, error: 'Enter a task description first.' }
@@ -459,6 +569,12 @@ export class AgentLoop {
     if (goal.length > 2000) {
       return { ok: false, error: 'Task description must be at most 2,000 characters.' }
     }
+
+    const attResult = resolveAttachmentTokens(attachmentTokens)
+    if (!attResult.ok) {
+      return { ok: false, error: attResult.error }
+    }
+    const attachments = attResult.attachments
 
     const apiKey = getDecryptedApiKey(this.db)
     if (!apiKey) {
@@ -471,7 +587,9 @@ export class AgentLoop {
 
     const taskId = randomUUID()
     const createdAt = new Date().toISOString()
-    createTaskRow(this.db, { id: taskId, profileId, goal, createdAt })
+    const attachmentsJson = attachments.length > 0 ? JSON.stringify(attachments) : null
+    createTaskRow(this.db, { id: taskId, profileId, goal, createdAt, attachmentsJson })
+    this.browserManager.setActiveTaskId(profileId, taskId)
 
     const initialActiveState: ActiveTaskState = {
       taskId,
@@ -509,9 +627,32 @@ export class AgentLoop {
       createdAt
     })
 
-    void this.executeLoop(taskId, profileId, profile.name, goal, apiKey, state)
+    void this.executeLoop(
+      taskId,
+      profileId,
+      profile.name,
+      profile.allowedDomains,
+      goal,
+      attachments,
+      apiKey,
+      state
+    )
 
     return { ok: true, taskId }
+  }
+
+  retryTask(taskId: unknown): RunTaskResult {
+    if (typeof taskId !== 'string' || !taskId) {
+      return { ok: false, error: 'Task ID is required.' }
+    }
+    const prev = getTaskWithSteps(this.db, taskId)
+    if (!prev) {
+      return { ok: false, error: 'Task not found.' }
+    }
+    if (!prev.profileId) {
+      return { ok: false, error: 'Original profile was deleted.' }
+    }
+    return this.runTask(prev.profileId, prev.goal, [])
   }
 
   stopTask(taskId: unknown): ActionResult {
@@ -619,7 +760,9 @@ export class AgentLoop {
     taskId: string,
     profileId: string,
     profileName: string,
+    allowedDomains: string[],
     goal: string,
+    attachments: StoredAttachment[],
     apiKey: string,
     state: RunningTaskState
   ): Promise<void> {
@@ -656,8 +799,11 @@ export class AgentLoop {
         status,
         result,
         costUsd: roundedCost,
+        promptTokens,
+        completionTokens,
         finishedAt
       })
+      this.browserManager.setActiveTaskId(profileId, null)
       this.runningTasks.delete(taskId)
       this.runningByProfile.delete(profileId)
 
@@ -719,11 +865,23 @@ export class AgentLoop {
       currentUrl = initialSnapRes.snapshot.url
       lastElementsMap = new Map(initialSnapRes.snapshot.elements.map((el) => [el.ref, el]))
 
+      const extraSections: string[] = []
+      if (allowedDomains.length > 0) {
+        extraSections.push(`Allowed Domains: ${allowedDomains.join(', ')}`)
+      }
+      if (attachments.length > 0) {
+        const attLines = attachments.map(
+          (a, i) => `  [${i}] ${a.name} (${Math.max(1, Math.round(a.size / 1024))} KB)`
+        )
+        extraSections.push(`Attached Files:\n${attLines.join('\n')}`)
+      }
+      const extraBlock = extraSections.length > 0 ? `\n${extraSections.join('\n')}` : ''
+
       const messages: ChatMessage[] = [
         { role: 'system', content: SYSTEM_PROMPT },
         {
           role: 'user',
-          content: `Goal: ${goal}\nProfile: ${profileName}\n\nInitial Page Snapshot:\n${formatCompactSnapshot(initialSnapRes.snapshot)}`
+          content: `Goal: ${goal}\nProfile: ${profileName}${extraBlock}\n\nInitial Page Snapshot:\n${formatCompactSnapshot(initialSnapRes.snapshot)}`
         }
       ]
 
@@ -960,12 +1118,15 @@ export class AgentLoop {
         }
 
         // Approval gate check before executing tool
+        let domainApprovedThisStep = false
         if (!parseError) {
           const approvalReq = detectApproval({
             toolName,
             args,
             elementsMap: lastElementsMap,
             currentUrl,
+            allowedDomains,
+            attachments,
             settings,
             approvedCategories: state.approvedCategories,
             latestScreenshotUrl: state.activeState.latestScreenshotUrl
@@ -1033,6 +1194,9 @@ export class AgentLoop {
 
             if (decision === 'approve_task') {
               state.approvedCategories.add(approvalReq.category)
+              if (approvalReq.category === 'domain') domainApprovedThisStep = true
+            } else if (decision === 'approve_once') {
+              if (approvalReq.category === 'domain') domainApprovedThisStep = true
             } else if (decision === 'reject') {
               messages.push({
                 role: 'tool',
@@ -1060,10 +1224,12 @@ export class AgentLoop {
           detail = `${toolName} (invalid arguments)`
         } else {
           const exec = await this.executeValidatedTool(
+            taskId,
             profileId,
             toolName,
             args,
-            lastElementsMap
+            lastElementsMap,
+            attachments
           )
           toolOk = exec.ok
           toolResultPayload = exec.payload
@@ -1073,6 +1239,56 @@ export class AgentLoop {
           }
           if (typeof exec.payload.url === 'string' && exec.payload.url) {
             currentUrl = exec.payload.url
+          }
+        }
+
+        // Wait briefly for any triggered download after action tools
+        if (toolOk && ACTION_TOOLS.has(toolName) && !state.stopped) {
+          const dlEvents = await this.browserManager.waitForRecentDownloads(profileId, stepStart)
+          const messagesDl: string[] = []
+          for (const ev of dlEvents) {
+            if (ev.record) {
+              const kb = Math.max(1, Math.round(ev.record.sizeBytes / 1024))
+              const dlText = `Downloaded ${ev.record.filename} (${kb} KB) to the profile downloads folder`
+              messagesDl.push(dlText)
+              stepIndex += 1
+              const dlNow = new Date().toISOString()
+              insertTaskStepRow(this.db, {
+                id: randomUUID(),
+                taskId,
+                stepIndex,
+                tool: 'download',
+                detail: dlText,
+                screenshotPath: null,
+                createdAt: dlNow
+              })
+              state.activeState.steps.push({
+                stepIndex,
+                tool: 'download',
+                detail: dlText,
+                ok: true,
+                durationMs: 0
+              })
+              this.emitEvent({
+                type: 'step',
+                taskId,
+                stepIndex,
+                tool: 'download',
+                detail: dlText,
+                ok: true,
+                durationMs: 0,
+                promptTokens,
+                completionTokens,
+                costUsd: Number(costUsd.toFixed(6)),
+                costEstimated,
+                createdAt: dlNow
+              })
+            } else if (ev.error) {
+              messagesDl.push(ev.error)
+            }
+          }
+          if (messagesDl.length > 0) {
+            toolResultPayload.downloads = messagesDl
           }
         }
 
@@ -1144,6 +1360,34 @@ export class AgentLoop {
           consecutiveFailures = 0
         }
 
+        // Post-navigation allowlist check (catches redirects to non-allowlisted domains)
+        if (
+          toolOk &&
+          ACTION_TOOLS.has(toolName) &&
+          allowedDomains.length > 0 &&
+          !domainApprovedThisStep &&
+          !state.approvedCategories.has('domain') &&
+          currentUrl
+        ) {
+          const postCheck = isDomainAllowed(currentUrl, allowedDomains)
+          if (!postCheck.allowed) {
+            const redirectQuestion = `Navigation landed on ${postCheck.host} (${currentUrl}), which is outside this profile's allowed domains (${allowedDomains.join(', ')}). Navigate back in Chrome or confirm how to proceed.`
+            state.activeState.pendingQuestion = redirectQuestion
+            setLiveStatus('needs_user')
+            this.emitEvent({ type: 'needs_user', taskId, question: redirectQuestion })
+            this.maybeNotify('Browser Agent — Domain Outside Allowlist', redirectQuestion.slice(0, 140))
+
+            const outcome = await this.waitForDecision(state, 'ask_user')
+            state.activeState.pendingQuestion = undefined
+            if (outcome.kind === 'stop' || state.stopped) {
+              finalize('stopped', 'Task stopped by user.')
+              return
+            }
+            setLiveStatus('running')
+            this.emitEvent({ type: 'resumed', taskId })
+          }
+        }
+
         messages.push({
           role: 'tool',
           tool_call_id: toolCallId,
@@ -1157,10 +1401,12 @@ export class AgentLoop {
   }
 
   private async executeValidatedTool(
+    taskId: string,
     profileId: string,
     toolName: string,
     args: Record<string, unknown>,
-    elementsMap: Map<string, SnapshotElement>
+    elementsMap: Map<string, SnapshotElement>,
+    attachments: StoredAttachment[]
   ): Promise<{
     ok: boolean
     detail: string
@@ -1374,6 +1620,99 @@ export class AgentLoop {
           ok: true,
           detail: `extract_text (${res.text.length} chars)`,
           payload: { ok: true, url: res.url, title: res.title, text: res.text, truncated: res.truncated }
+        }
+      }
+
+      case 'extract_table': {
+        const ref = typeof args.ref === 'string' && args.ref.trim() ? args.ref.trim() : undefined
+        const maxRows =
+          typeof args.max_rows === 'number' && Number.isFinite(args.max_rows) ? args.max_rows : 500
+        const res = await this.browserTools.extractTable(profileId, ref, maxRows, taskId)
+        if (!res.ok) {
+          return { ok: false, detail: 'extract_table', payload: { ok: false, error: res.error } }
+        }
+        return {
+          ok: true,
+          detail: `extract_table (${res.rowCount} rows → ${res.filename})`,
+          payload: {
+            ok: true,
+            url: res.url,
+            title: res.title,
+            filename: res.filename,
+            rowCount: res.rowCount,
+            columnCount: res.columnCount,
+            headers: res.headers,
+            previewRows: res.previewRows
+          }
+        }
+      }
+
+      case 'list_downloads': {
+        const items = listDownloads(this.db, profileId)
+          .slice(0, 20)
+          .map((d) => ({
+            filename: d.filename,
+            sizeBytes: d.sizeBytes,
+            createdAt: d.createdAt
+          }))
+        return {
+          ok: true,
+          detail: `list_downloads (${items.length} files)`,
+          payload: { ok: true, downloads: items }
+        }
+      }
+
+      case 'upload_file': {
+        if (
+          typeof args.ref !== 'string' ||
+          !args.ref.trim() ||
+          typeof args.attachmentIndex !== 'number' ||
+          !Number.isInteger(args.attachmentIndex)
+        ) {
+          return {
+            ok: false,
+            detail: 'upload_file (invalid arguments)',
+            payload: {
+              ok: false,
+              error:
+                'upload_file requires a "ref" string and an integer "attachmentIndex" (raw filesystem paths are not allowed).'
+            }
+          }
+        }
+        const idx = args.attachmentIndex
+        if (idx < 0 || idx >= attachments.length) {
+          return {
+            ok: false,
+            detail: `upload_file (invalid attachmentIndex ${idx})`,
+            payload: {
+              ok: false,
+              error: `Invalid attachmentIndex ${idx}. Available attachments: 0..${attachments.length - 1}.`
+            }
+          }
+        }
+        const att = attachments[idx]
+        const ref = args.ref.trim()
+        const detail = `upload ${att.name} to ${labelFor(ref)}`
+        const res = await this.browserTools.uploadFile(profileId, ref, att.path)
+        if (!res.ok) {
+          return { ok: false, detail, payload: { ok: false, error: res.error } }
+        }
+        const snap = await this.browserTools.snapshot(profileId)
+        return {
+          ok: true,
+          detail,
+          payload: snap.ok
+            ? {
+                ok: true,
+                url: res.url,
+                title: res.title,
+                uploadedFile: att.name,
+                snapshot: formatCompactSnapshot(snap.snapshot)
+              }
+            : { ok: true, url: res.url, title: res.title, uploadedFile: att.name },
+          newElementsMap: snap.ok
+            ? new Map(snap.snapshot.elements.map((el) => [el.ref, el]))
+            : undefined
         }
       }
 

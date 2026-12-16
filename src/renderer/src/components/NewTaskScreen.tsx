@@ -5,16 +5,19 @@ import {
   CheckCircle2,
   ExternalLink,
   HelpCircle,
+  Paperclip,
   Pause,
   Play,
   ShieldAlert,
   Square,
+  X,
   XCircle
 } from 'lucide-react'
 import type {
   ActiveTaskState,
   ApprovalDecision,
   CostMode,
+  PickedAttachment,
   Profile,
   TaskStatus
 } from '@shared/types'
@@ -52,6 +55,7 @@ export function NewTaskScreen(): React.JSX.Element {
   const [timeline, setTimeline] = useState<ActiveTaskState | null>(null)
   const [decisionBusy, setDecisionBusy] = useState(false)
   const [userAnswer, setUserAnswer] = useState('')
+  const [attachments, setAttachments] = useState<PickedAttachment[]>([])
 
   useEffect(() => {
     let active = true
@@ -213,9 +217,19 @@ export function NewTaskScreen(): React.JSX.Element {
   async function handleRun(): Promise<void> {
     if (!canRun || !selectedProfile) return
     setRunError(null)
-    const res = await window.api.agent.runTask(selectedProfile.id, command)
+    const tokens = attachments.map((a) => a.token)
+    const res = await window.api.agent.runTask(selectedProfile.id, command, tokens)
     if (!res.ok) {
       setRunError(res.error)
+    } else {
+      setAttachments([])
+    }
+  }
+
+  async function handleAttachFiles(): Promise<void> {
+    const picked = await window.api.files.pickAttachments()
+    if (picked.length > 0) {
+      setAttachments((prev) => [...prev, ...picked])
     }
   }
 
@@ -363,6 +377,40 @@ export function NewTaskScreen(): React.JSX.Element {
                 <span>{runError}</span>
               </div>
             )}
+
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleAttachFiles()}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                >
+                  <Paperclip className="h-3.5 w-3.5" />
+                  Attach files
+                </button>
+                {attachments.map((att) => (
+                  <span
+                    key={att.token}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-1 text-xs text-slate-700"
+                  >
+                    <span className="max-w-44 truncate font-medium">{att.name}</span>
+                    <span className="text-[11px] text-slate-500">
+                      ({Math.max(1, Math.round(att.size / 1024))} KB)
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${att.name}`}
+                      onClick={() =>
+                        setAttachments((prev) => prev.filter((a) => a.token !== att.token))
+                      }
+                      className="cursor-pointer rounded-full p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            </div>
 
             <div className="flex items-center justify-between border-t border-slate-100 pt-4">
               <span className="text-xs text-slate-400">

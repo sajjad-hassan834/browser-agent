@@ -20,6 +20,8 @@ const api: BrowserAgentApi = {
     open: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.PROFILES_OPEN, id),
     close: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.PROFILES_CLOSE, id),
     focus: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.PROFILES_FOCUS, id),
+    setAllowlist: (id: string, domains: string[]) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PROFILES_SET_ALLOWLIST, id, domains),
     onStatusChanged: (callback: (event: ProfileStatusEvent) => void) => {
       const listener = (_ipcEvent: IpcRendererEvent, payload: ProfileStatusEvent): void => {
         callback(payload)
@@ -48,6 +50,8 @@ const api: BrowserAgentApi = {
       ipcRenderer.invoke(IPC_CHANNELS.BROWSER_WAIT, profileId, seconds),
     extractText: (profileId: string, maxChars?: number) =>
       ipcRenderer.invoke(IPC_CHANNELS.BROWSER_EXTRACT_TEXT, profileId, maxChars),
+    extractTable: (profileId: string, ref?: string, maxRows?: number) =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_EXTRACT_TABLE, profileId, ref, maxRows),
     screenshot: (profileId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.BROWSER_SCREENSHOT, profileId)
   },
@@ -60,8 +64,9 @@ const api: BrowserAgentApi = {
     testConnection: () => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_TEST_CONNECTION)
   },
   agent: {
-    runTask: (profileId: string, goal: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.AGENT_RUN_TASK, profileId, goal),
+    runTask: (profileId: string, goal: string, attachmentTokens?: string[]) =>
+      ipcRenderer.invoke(IPC_CHANNELS.AGENT_RUN_TASK, profileId, goal, attachmentTokens),
+    retryTask: (taskId: string) => ipcRenderer.invoke(IPC_CHANNELS.AGENT_RETRY_TASK, taskId),
     stopTask: (taskId: string) => ipcRenderer.invoke(IPC_CHANNELS.AGENT_STOP_TASK, taskId),
     pauseTask: (taskId: string) => ipcRenderer.invoke(IPC_CHANNELS.AGENT_PAUSE_TASK, taskId),
     resumeTask: (taskId: string) => ipcRenderer.invoke(IPC_CHANNELS.AGENT_RESUME_TASK, taskId),
@@ -83,7 +88,18 @@ const api: BrowserAgentApi = {
   },
   tasks: {
     list: () => ipcRenderer.invoke(IPC_CHANNELS.TASKS_LIST),
-    get: (taskId: string) => ipcRenderer.invoke(IPC_CHANNELS.TASKS_GET, taskId)
+    get: (taskId: string) => ipcRenderer.invoke(IPC_CHANNELS.TASKS_GET, taskId),
+    usageSummary: () => ipcRenderer.invoke(IPC_CHANNELS.TASKS_USAGE_SUMMARY)
+  },
+  downloads: {
+    list: (profileId?: string) => ipcRenderer.invoke(IPC_CHANNELS.DOWNLOADS_LIST, profileId),
+    openFile: (downloadId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.DOWNLOADS_OPEN_FILE, downloadId),
+    openFolder: (downloadId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.DOWNLOADS_OPEN_FOLDER, downloadId)
+  },
+  files: {
+    pickAttachments: () => ipcRenderer.invoke(IPC_CHANNELS.FILES_PICK_ATTACHMENTS)
   }
 }
 

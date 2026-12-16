@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react'
-import { ChevronDown, ChevronRight, History } from 'lucide-react'
-import type { TaskRecord, TaskStatus, TaskWithSteps } from '@shared/types'
+import { ChevronDown, ChevronRight, History, RotateCcw } from 'lucide-react'
+import type { NavScreen, TaskRecord, TaskStatus, TaskWithSteps, UsageSummary } from '@shared/types'
+
+interface HistoryScreenProps {
+  onNavigate: (screen: NavScreen) => void
+}
 
 const STATUS_BADGE: Record<TaskStatus, { label: string; className: string }> = {
   running: { label: 'Running', className: 'bg-blue-50 text-blue-700' },
@@ -30,19 +34,21 @@ function formatDate(iso: string): string {
   })
 }
 
-export function HistoryScreen(): React.JSX.Element {
+export function HistoryScreen({ onNavigate }: HistoryScreenProps): React.JSX.Element {
   const [tasks, setTasks] = useState<TaskRecord[]>([])
+  const [summary, setSummary] = useState<UsageSummary | null>(null)
   const [loading, setLoading] = useState(true)
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [expandedDetails, setExpandedDetails] = useState<Record<string, TaskWithSteps>>({})
+  const [retryError, setRetryError] = useState<string | null>(null)
 
   useEffect(() => {
     let active = true
-    window.api.tasks
-      .list()
-      .then((list) => {
+    Promise.all([window.api.tasks.list(), window.api.tasks.usageSummary()])
+      .then(([list, sum]) => {
         if (active) {
           setTasks(list)
+          setSummary(sum)
           setLoading(false)
         }
       })
@@ -68,15 +74,55 @@ export function HistoryScreen(): React.JSX.Element {
     }
   }
 
+  async function handleRetry(taskId: string): Promise<void> {
+    setRetryError(null)
+    const res = await window.api.agent.retryTask(taskId)
+    if (!res.ok) {
+      setRetryError(res.error)
+    } else {
+      onNavigate('new-task')
+    }
+  }
+
   return (
     <div className="h-full overflow-y-auto p-8">
       <div className="mx-auto max-w-4xl space-y-6">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-slate-900">History</h1>
           <p className="mt-1 text-sm text-slate-500">
-            Review past browser agent runs, steps, and outcomes.
+            Review past browser agent runs, steps, and usage totals.
           </p>
         </div>
+
+        {summary && (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+              <div className="text-xs font-medium text-slate-500">Tasks (Today / Month)</div>
+              <div className="mt-1 text-lg font-semibold text-slate-900">
+                {summary.tasksToday} / {summary.tasksMonth}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+              <div className="text-xs font-medium text-slate-500">Completed / Failed</div>
+              <div className="mt-1 text-lg font-semibold text-slate-900">
+                <span className="text-emerald-700">{summary.completedTotal}</span> /{' '}
+                <span className="text-red-700">{summary.failedTotal}</span>
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+              <div className="text-xs font-medium text-slate-500">Model Cost (Today / Month)</div>
+              <div className="mt-1 font-mono text-lg font-semibold text-slate-900">
+                ${summary.costTodayUsd.toFixed(4)} / ${summary.costMonthUsd.toFixed(4)}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {retryError && (
+          <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800">
+            {retryError}
+          </div>
+        )}
 
         {loading ? (
           <div className="flex min-h-80 items-center justify-center rounded-xl border border-slate-200 bg-white p-10 text-sm text-slate-400">
@@ -95,18 +141,20 @@ export function HistoryScreen(): React.JSX.Element {
               const badge = STATUS_BADGE[task.status]
               const isExpanded = expandedId === task.id
               const detail = expandedDetails[task.id]
+              const canRetry =
+                task.status === 'completed' || task.status === 'failed' || task.status === 'stopped'
 
               return (
                 <div
                   key={task.id}
                   className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs"
                 >
-                  <button
-                    type="button"
-                    onClick={() => void toggleExpand(task.id)}
-                    className="flex w-full cursor-pointer items-center justify-between gap-4 px-5 py-4 text-left hover:bg-slate-50/60"
-                  >
-                    <div className="flex min-w-0 items-start gap-3">
+                  <div className="flex items-center justify-between gap-4 px-5 py-4">
+                    <button
+                      type="button"
+                      onClick={() => void toggleExpand(task.id)}
+                      className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 text-left"
+                    >
                       {isExpanded ? (
                         <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
                       ) : (
@@ -118,11 +166,17 @@ export function HistoryScreen(): React.JSX.Element {
                           <span>Profile: {task.profileName ?? 'Deleted profile'}</span>
                           <span>{formatDate(task.createdAt)}</span>
                           <span>Duration: {formatDuration(task.createdAt, task.finishedAt)}</span>
+                          <span>
+                            Tokens:{' '}
+                            {task.promptTokens !== null && task.completionTokens !== null
+                              ? (task.promptTokens + task.completionTokens).toLocaleString()
+                              : '—'}
+                          </span>
                         </div>
                       </div>
-                    </div>
+                    </button>
 
-                    <div className="flex shrink-0 items-center gap-3">
+                    <div className="flex shrink-0 items-center gap-2.5">
                       <span className="font-mono text-xs text-slate-600">
                         ${task.costUsd.toFixed(4)}
                       </span>
@@ -131,11 +185,33 @@ export function HistoryScreen(): React.JSX.Element {
                       >
                         {badge.label}
                       </span>
+                      {canRetry && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRetry(task.id)}
+                          title={
+                            task.hadAttachments
+                              ? 'Retry task (attachments are not carried over)'
+                              : 'Retry task'
+                          }
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          Retry
+                        </button>
+                      )}
                     </div>
-                  </button>
+                  </div>
 
                   {isExpanded && (
                     <div className="space-y-4 border-t border-slate-100 bg-slate-50/50 px-5 py-4 text-xs">
+                      {task.hadAttachments && (
+                        <p className="text-[11px] text-slate-500">
+                          Note: Original task included file attachments (attachments are not carried
+                          over on Retry).
+                        </p>
+                      )}
+
                       {task.result && (
                         <div>
                           <div className="font-semibold text-slate-700">Result</div>

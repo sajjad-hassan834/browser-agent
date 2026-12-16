@@ -17,6 +17,7 @@ export function SettingsScreen(): React.JSX.Element {
   const [approveSubmit, setApproveSubmit] = useState(true)
   const [approveDelete, setApproveDelete] = useState(true)
   const [approvePayment, setApprovePayment] = useState(true)
+  const [approveUpload, setApproveUpload] = useState(true)
   const [enableNotifications, setEnableNotifications] = useState(true)
 
   const [apiKeyInput, setApiKeyInput] = useState('')
@@ -40,6 +41,7 @@ export function SettingsScreen(): React.JSX.Element {
     setApproveSubmit(s.approveSubmit)
     setApproveDelete(s.approveDelete)
     setApprovePayment(s.approvePayment)
+    setApproveUpload(s.approveUpload)
     setEnableNotifications(s.enableNotifications)
   }
 
@@ -102,6 +104,7 @@ export function SettingsScreen(): React.JSX.Element {
         approveSubmit,
         approveDelete,
         approvePayment,
+        approveUpload,
         enableNotifications
       })
 
@@ -463,6 +466,24 @@ export function SettingsScreen(): React.JSX.Element {
                   {!approvePayment && (
                     <p className="mt-0.5 text-xs text-amber-700">
                       Warning: the agent will perform payment or checkout actions without asking.
+                    </p>
+                  )}
+                </div>
+              </label>
+
+              <label className="flex items-start gap-3 text-sm">
+                <input
+                  id="approve-upload"
+                  type="checkbox"
+                  checked={approveUpload}
+                  onChange={(e) => setApproveUpload(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+                />
+                <div>
+                  <div className="font-medium text-slate-800">Require approval for file uploads</div>
+                  {!approveUpload && (
+                    <p className="mt-0.5 text-xs text-amber-700">
+                      Warning: the agent will upload attached files without asking.
                     </p>
                   )}
                 </div>

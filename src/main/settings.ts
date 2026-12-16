@@ -18,6 +18,7 @@ export const DEFAULT_SETTINGS: Omit<AppSettings, 'hasApiKey' | 'apiKeyLast4'> = 
   approveSubmit: true,
   approveDelete: true,
   approvePayment: true,
+  approveUpload: true,
   enableNotifications: true
 }
 
@@ -31,6 +32,7 @@ const KEY_OUTPUT_PRICE = 'outputPricePer1M'
 const KEY_APPROVE_SUBMIT = 'approveSubmit'
 const KEY_APPROVE_DELETE = 'approveDelete'
 const KEY_APPROVE_PAYMENT = 'approvePayment'
+const KEY_APPROVE_UPLOAD = 'approveUpload'
 const KEY_ENABLE_NOTIFICATIONS = 'enableNotifications'
 const KEY_API_KEY_ENC = 'apiKeyEncrypted'
 const KEY_API_KEY_LAST4 = 'apiKeyLast4'
@@ -83,6 +85,7 @@ export function getSettings(db: Database.Database): AppSettings {
     approveSubmit: map.get(KEY_APPROVE_SUBMIT) !== 'false',
     approveDelete: map.get(KEY_APPROVE_DELETE) !== 'false',
     approvePayment: map.get(KEY_APPROVE_PAYMENT) !== 'false',
+    approveUpload: map.get(KEY_APPROVE_UPLOAD) !== 'false',
     enableNotifications: map.get(KEY_ENABLE_NOTIFICATIONS) !== 'false',
     hasApiKey: Boolean(encKey),
     apiKeyLast4: encKey ? last4 : null
@@ -138,6 +141,8 @@ export function updateSettings(
     typeof input.approveDelete === 'boolean' ? input.approveDelete : current.approveDelete
   const approvePayment =
     typeof input.approvePayment === 'boolean' ? input.approvePayment : current.approvePayment
+  const approveUpload =
+    typeof input.approveUpload === 'boolean' ? input.approveUpload : current.approveUpload
   const enableNotifications =
     typeof input.enableNotifications === 'boolean'
       ? input.enableNotifications
@@ -157,6 +162,7 @@ export function updateSettings(
     upsert.run(KEY_APPROVE_SUBMIT, String(approveSubmit))
     upsert.run(KEY_APPROVE_DELETE, String(approveDelete))
     upsert.run(KEY_APPROVE_PAYMENT, String(approvePayment))
+    upsert.run(KEY_APPROVE_UPLOAD, String(approveUpload))
     upsert.run(KEY_ENABLE_NOTIFICATIONS, String(enableNotifications))
   })
   tx()

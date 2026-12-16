@@ -11,16 +11,47 @@ export interface ProfileRow {
   folder_name: string
   created_at: string
   last_used_at: string | null
+  allowed_domains: string
 }
 
 const MAX_NAME_LENGTH = 60
 const MAX_LABEL_LENGTH = 80
+const DOMAIN_RE =
+  /^(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+)$/
+
+function parseAllowedDomains(raw: string | undefined): string[] {
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((d): d is string => typeof d === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+export function isDomainAllowed(
+  url: string,
+  allowedDomains: string[]
+): { allowed: boolean; host: string } {
+  if (allowedDomains.length === 0) return { allowed: true, host: '' }
+  if (url === 'about:blank') return { allowed: true, host: 'about:blank' }
+  try {
+    const host = new URL(url).hostname.toLowerCase()
+    const allowed = allowedDomains.some(
+      (domain) => host === domain || host.endsWith(`.${domain}`)
+    )
+    return { allowed, host }
+  } catch {
+    return { allowed: false, host: url }
+  }
+}
 
 export function toProfile(row: ProfileRow, status: ProfileStatus = 'closed'): Profile {
   return {
     id: row.id,
     name: row.name,
     accountLabel: row.account_label,
+    allowedDomains: parseAllowedDomains(row.allowed_domains),
     status,
     createdAt: row.created_at,
     lastUsedAt: row.last_used_at
@@ -78,7 +109,7 @@ export function resolveProfileFolder(profilesDir: string, folderName: string): s
 export function listProfileRows(db: Database.Database): ProfileRow[] {
   return db
     .prepare(
-      'SELECT id, name, account_label, folder_name, created_at, last_used_at FROM profiles ORDER BY created_at ASC'
+      'SELECT id, name, account_label, folder_name, created_at, last_used_at, allowed_domains FROM profiles ORDER BY created_at ASC'
     )
     .all() as ProfileRow[]
 }
@@ -87,7 +118,7 @@ export function getProfileRow(db: Database.Database, id: string): ProfileRow | u
   if (typeof id !== 'string' || !id) return undefined
   return db
     .prepare(
-      'SELECT id, name, account_label, folder_name, created_at, last_used_at FROM profiles WHERE id = ?'
+      'SELECT id, name, account_label, folder_name, created_at, last_used_at, allowed_domains FROM profiles WHERE id = ?'
     )
     .get(id) as ProfileRow | undefined
 }
@@ -128,7 +159,7 @@ export function createProfile(
 
   try {
     db.prepare(
-      'INSERT INTO profiles (id, name, account_label, folder_name, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, NULL)'
+      "INSERT INTO profiles (id, name, account_label, folder_name, created_at, last_used_at, allowed_domains) VALUES (?, ?, ?, ?, ?, NULL, '[]')"
     ).run(id, parsed.name, parsed.accountLabel, folderName, createdAt)
   } catch (err) {
     try {
@@ -148,6 +179,7 @@ export function createProfile(
       id,
       name: parsed.name,
       accountLabel: parsed.accountLabel,
+      allowedDomains: [],
       status: 'closed',
       createdAt,
       lastUsedAt: null
@@ -191,6 +223,59 @@ export function updateProfile(
       ...existing,
       name: parsed.name,
       account_label: parsed.accountLabel
+    })
+  }
+}
+
+export function setProfileAllowlist(
+  db: Database.Database,
+  id: unknown,
+  rawDomains: unknown
+): ProfileMutationResult {
+  if (typeof id !== 'string' || !id) {
+    return { ok: false, error: 'Profile ID is required.' }
+  }
+  const existing = getProfileRow(db, id)
+  if (!existing) {
+    return { ok: false, error: 'Profile not found.' }
+  }
+  if (!Array.isArray(rawDomains)) {
+    return { ok: false, error: 'Allowed domains must be an array.' }
+  }
+
+  const normalized: string[] = []
+  const seen = new Set<string>()
+  for (const item of rawDomains) {
+    if (typeof item !== 'string') {
+      return { ok: false, error: 'Each domain must be a string.' }
+    }
+    const d = item.trim().toLowerCase()
+    if (!d) continue
+    if (d.includes('://') || d.includes('/') || d.includes('?') || d.includes('#') || d.includes(':')) {
+      return {
+        ok: false,
+        error: `Invalid domain "${item}": enter bare domains only (no http://, ports, or paths).`
+      }
+    }
+    if (!DOMAIN_RE.test(d)) {
+      return { ok: false, error: `Invalid domain format: "${item}".` }
+    }
+    if (!seen.has(d)) {
+      seen.add(d)
+      normalized.push(d)
+    }
+  }
+
+  db.prepare('UPDATE profiles SET allowed_domains = ? WHERE id = ?').run(
+    JSON.stringify(normalized),
+    id
+  )
+
+  return {
+    ok: true,
+    profile: toProfile({
+      ...existing,
+      allowed_domains: JSON.stringify(normalized)
     })
   }
 }

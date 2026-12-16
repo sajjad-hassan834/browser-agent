@@ -10,9 +10,10 @@ import {
   ExternalLink,
   FileText,
   Globe,
-  ScanSearch
+  ScanSearch,
+  Table2
 } from 'lucide-react'
-import type { PageSnapshot, Profile, SnapshotElement } from '@shared/types'
+import type { ExtractTableResult, PageSnapshot, Profile, SnapshotElement } from '@shared/types'
 
 interface ManualBrowserTestPanelProps {
   profile: Profile | undefined
@@ -60,6 +61,9 @@ export function ManualBrowserTestPanel({
     filePath: string
     previewDataUrl: string
   } | null>(null)
+  const [tableResult, setTableResult] = useState<Extract<ExtractTableResult, { ok: true }> | null>(
+    null
+  )
   const [typeValues, setTypeValues] = useState<Record<string, string>>({})
   const [submitFlags, setSubmitFlags] = useState<Record<string, boolean>>({})
 
@@ -194,6 +198,23 @@ export function ManualBrowserTestPanel({
               onClick={() =>
                 profile &&
                 void runTool(
+                  'extractTable',
+                  () => window.api.browser.extractTable(profile.id),
+                  (res) => setTableResult(res)
+                )
+              }
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Table2 className="h-3.5 w-3.5" />
+              Extract table
+            </button>
+
+            <button
+              type="button"
+              disabled={busy || !profile}
+              onClick={() =>
+                profile &&
+                void runTool(
                   'snapshot',
                   () => window.api.browser.snapshot(profile.id),
                   (res) => setSnapshot(res.snapshot)
@@ -203,6 +224,23 @@ export function ManualBrowserTestPanel({
             >
               <ScanSearch className="h-3.5 w-3.5" />
               Snapshot
+            </button>
+
+            <button
+              type="button"
+              disabled={busy || !profile}
+              onClick={() =>
+                profile &&
+                void runTool(
+                  'extractTable',
+                  () => window.api.browser.extractTable(profile.id),
+                  (res) => setTableResult(res)
+                )
+              }
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Table2 className="h-3.5 w-3.5" />
+              Extract table
             </button>
 
             <button
@@ -228,6 +266,23 @@ export function ManualBrowserTestPanel({
               onClick={() =>
                 profile &&
                 void runTool(
+                  'extractTable',
+                  () => window.api.browser.extractTable(profile.id),
+                  (res) => setTableResult(res)
+                )
+              }
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Table2 className="h-3.5 w-3.5" />
+              Extract table
+            </button>
+
+            <button
+              type="button"
+              disabled={busy || !profile}
+              onClick={() =>
+                profile &&
+                void runTool(
                   'screenshot',
                   () => window.api.browser.screenshot(profile.id),
                   (res) =>
@@ -238,6 +293,23 @@ export function ManualBrowserTestPanel({
             >
               <Camera className="h-3.5 w-3.5" />
               Screenshot
+            </button>
+
+            <button
+              type="button"
+              disabled={busy || !profile}
+              onClick={() =>
+                profile &&
+                void runTool(
+                  'extractTable',
+                  () => window.api.browser.extractTable(profile.id),
+                  (res) => setTableResult(res)
+                )
+              }
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Table2 className="h-3.5 w-3.5" />
+              Extract table
             </button>
 
             <button
@@ -258,6 +330,23 @@ export function ManualBrowserTestPanel({
               disabled={busy || !profile}
               onClick={() =>
                 profile &&
+                void runTool(
+                  'extractTable',
+                  () => window.api.browser.extractTable(profile.id),
+                  (res) => setTableResult(res)
+                )
+              }
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Table2 className="h-3.5 w-3.5" />
+              Extract table
+            </button>
+
+            <button
+              type="button"
+              disabled={busy || !profile}
+              onClick={() =>
+                profile &&
                 void runTool('scroll down', () =>
                   window.api.browser.scroll(profile.id, 'down', 'page')
                 )
@@ -266,6 +355,23 @@ export function ManualBrowserTestPanel({
             >
               <ArrowDown className="h-3.5 w-3.5" />
               Scroll down
+            </button>
+
+            <button
+              type="button"
+              disabled={busy || !profile}
+              onClick={() =>
+                profile &&
+                void runTool(
+                  'extractTable',
+                  () => window.api.browser.extractTable(profile.id),
+                  (res) => setTableResult(res)
+                )
+              }
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Table2 className="h-3.5 w-3.5" />
+              Extract table
             </button>
 
             <button
@@ -437,6 +543,17 @@ export function ManualBrowserTestPanel({
               <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-[11px] text-slate-700">
                 {extractedText.text || '(empty)'}
               </pre>
+            </div>
+          )}
+
+          {tableResult && (
+            <div className="space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+              <div className="font-semibold text-slate-800">
+                Extracted Table ({tableResult.rowCount} rows × {tableResult.columnCount} cols)
+              </div>
+              <div className="font-mono text-[11px] text-slate-600">
+                Saved: {tableResult.filename}
+              </div>
             </div>
           )}
 

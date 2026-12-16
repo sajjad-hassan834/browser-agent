@@ -56,7 +56,7 @@ app.whenReady().then(() => {
   const paths = ensureAppPaths()
   const db = initDatabase(paths.dbPath)
   browserManager = new BrowserManager(db, paths)
-  const browserTools = new BrowserTools(browserManager, paths)
+  const browserTools = new BrowserTools(db, browserManager, paths)
   const agentLoop = new AgentLoop(db, browserManager, browserTools)
   registerIpcHandlers(db, paths, browserManager, browserTools, agentLoop)
 

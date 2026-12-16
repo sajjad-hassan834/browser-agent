@@ -9,7 +9,8 @@ CREATE TABLE IF NOT EXISTS profiles (
   account_label TEXT,
   folder_name TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  last_used_at TEXT
+  last_used_at TEXT,
+  allowed_domains TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS tasks (
@@ -20,7 +21,10 @@ CREATE TABLE IF NOT EXISTS tasks (
   result TEXT,
   cost_usd REAL,
   created_at TEXT NOT NULL,
-  finished_at TEXT
+  finished_at TEXT,
+  prompt_tokens INTEGER,
+  completion_tokens INTEGER,
+  attachments_json TEXT
 );
 
 CREATE TABLE IF NOT EXISTS task_steps (
@@ -37,16 +41,45 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS downloads (
+  id TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL,
+  task_id TEXT,
+  filename TEXT NOT NULL,
+  path TEXT NOT NULL,
+  source_url TEXT,
+  size_bytes INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
 `
 
+function ensureColumn(
+  db: Database.Database,
+  table: string,
+  column: string,
+  definition: string
+): void {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
+  }
+}
+
 /**
- * Opens the SQLite database and creates required tables idempotently.
+ * Opens the SQLite database and runs idempotent schema creation + additive migrations.
  */
 export function initDatabase(dbPath: string): Database.Database {
   const db = new Database(dbPath)
   db.pragma('journal_mode = WAL')
   db.pragma('foreign_keys = ON')
   db.exec(SCHEMA_SQL)
+
+  // Additive migrations for existing app.db from Steps 1-5
+  ensureColumn(db, 'profiles', 'allowed_domains', "TEXT NOT NULL DEFAULT '[]'")
+  ensureColumn(db, 'tasks', 'prompt_tokens', 'INTEGER')
+  ensureColumn(db, 'tasks', 'completion_tokens', 'INTEGER')
+  ensureColumn(db, 'tasks', 'attachments_json', 'TEXT')
 
   const rows = db
     .prepare(

@@ -2,7 +2,7 @@
 
 A personal Windows desktop application that opens separate persistent Chrome profiles and performs browser automation tasks from natural-language commands.
 
-> **Current status:** Step 5 — human control: approval gates before sensitive actions, `ask_user` pause/resume, manual pause, and desktop notifications.
+> **Current status:** Step 6 — files and data: download handling, task attachments & uploads, extract-table-to-CSV, per-profile domain allowlist, usage summary, and task retry.
 
 ## Stack
 
@@ -32,33 +32,33 @@ npm run dev
 - `npm run preview` — Preview the built Electron app
 - `npm run rebuild:native` — Optional native rebuild of `better-sqlite3` via `@electron/rebuild`
 
-## Human Control: Approvals, Pause/Resume & Notifications (Step 5)
+## Files, Data & Domain Controls (Step 6)
 
-### Approval Gates
-Before executing a tool call, the main process checks three configurable categories (all **ON** by default in **Settings → Approvals & Notifications**):
-- **Submit / Send / Post / Publish** (`submit`)
-- **Delete / Remove** (`delete`)
-- **Payment / Checkout / Order** (`payment`)
+### Downloads
+- Playwright `download` events on every profile are saved to `<userData>/downloads/<profileId>/` with sanitized, de-duplicated filenames and recorded in the `downloads` SQLite table.
+- The agent receives download confirmations in tool results and can call `list_downloads` (metadata only).
+- **Profiles → Downloads** lists downloaded files with **Open file** and **Open folder** buttons (path-validated to stay inside `<userData>/downloads`).
 
-Detection runs in the main process on `click` (keyword match or `isSubmit` button), `type(..., submit=true)` on non-search form fields, and `press_key Enter` when a matching non-search form element is focused. While waiting (`waiting_approval`), the Activity panel displays an approval card with **Approve once**, **Approve for this task** (applies to that category for the current task only), and **Reject** (returns a rejection tool result so the model chooses another path).
+### Task Attachments & File Uploads
+- On **New Task**, click **Attach files** to attach files (up to 50 MB each) for that task run.
+- The model can only reference attached files by index via `upload_file(ref, attachmentIndex)` (never raw filesystem paths).
+- Uploads require approval by default (**Settings → Require approval for file uploads**).
 
-### `ask_user` Pause & Resume
-When the model calls `ask_user(question)`, the task pauses with status `needs_user` and shows the question, an optional answer input, **Resume**, **Bring Chrome to front**, and **Stop**. After you complete the manual step in Chrome (e.g., CAPTCHA, OTP, login) and click **Resume**, the model receives your note (or a default completion message) plus a fresh snapshot of the page. Answer text is never stored in `task_steps` or logs.
+### Extract Table to CSV
+- `extract_table(ref?, maxRows?)` extracts the largest visible HTML table (or the table containing `ref`), caps at 500 rows × 30 columns (500 chars/cell), writes an Excel-friendly UTF-8 BOM CSV to `<userData>/downloads/<profileId>/extracts/`, records it in `downloads`, and returns headers + a 5-row preview to the model.
+- Also available via the **Extract table** button in the **Manual browser test** panel.
 
-### Manual Pause
-Clicking **Pause** during a running task pauses execution at the next step checkpoint (after the current model or tool call finishes) with status `paused`. Waiting/paused time does not count against the `maxMinutes` budget.
+### Per-Profile Domain Allowlist
+- In **Profiles**, click the globe icon on any profile card to set comma-separated bare domains (e.g. `example.com, github.com`). Subdomains of listed domains are allowed; an empty list allows all domains.
+- Navigating (`goto`) or clicking a link outside the allowlist triggers the Step 5 approval card; unexpected redirects outside the allowlist pause with `ask_user`.
 
-### Desktop Notifications
-When **Desktop notifications** is enabled in Settings and the app window is not focused, an OS notification is shown once per state entry for `waiting_approval`, `needs_user`, `completed`, and `failed`. Clicking the notification focuses the app window.
-
-## Model Settings & API Key Security (Step 4)
-
-- **Settings** (stored in SQLite `settings`): provider base URL (default `https://api.openai.com/v1`), model name (default `gpt-6-luna`), limits (`maxSteps`, `maxMinutes`, `costCapUsd`), and token pricing (`inputPricePer1M`, `outputPricePer1M`).
-- **API Key Storage:** Encrypted in the main process via Electron `safeStorage.encryptString` and stored as base64 in SQLite. The renderer never receives the full key.
+### Usage Summary & Retry
+- **History** displays Today / Month task counts, Completed / Failed totals, and Today / Month model cost computed from SQLite.
+- Finished tasks have a **Retry** button that re-runs the same goal on the same profile (attachments are not carried over).
 
 ## Folder Structure
 
-- `src/main/` — Electron main process (`index.ts`, `ipc.ts`, `db.ts`, `paths.ts`, `profiles.ts`, `browserManager.ts`, `snapshot.ts`, `browserTools.ts`, `settings.ts`, `tasks.ts`, `modelClient.ts`, `agentLoop.ts`)
+- `src/main/` — Electron main process (`index.ts`, `ipc.ts`, `db.ts`, `paths.ts`, `profiles.ts`, `browserManager.ts`, `snapshot.ts`, `browserTools.ts`, `downloads.ts`, `settings.ts`, `tasks.ts`, `modelClient.ts`, `agentLoop.ts`)
 - `src/preload/` — Preload script exposing typed `window.api` via `contextBridge`
 - `src/renderer/` — React UI
 - `src/shared/` — Shared TypeScript types and IPC channel constants
@@ -67,8 +67,8 @@ When **Desktop notifications** is enabled in Settings and the app window is not 
 
 Under Electron's `userData` directory (e.g. `%APPDATA%\browser-agent` on Windows):
 
-- `app.db` — SQLite database (`profiles`, `tasks`, `task_steps`, `settings`)
+- `app.db` — SQLite database (`profiles`, `tasks`, `task_steps`, `settings`, `downloads`)
 - `profiles/<id>/` — Persistent Chrome user-data directory for each profile
-- `downloads/<id>/` — Per-profile downloads directory
+- `downloads/<id>/` — Per-profile downloads and `extracts/` CSVs
 - `screenshots/<id>/` — Captured JPEG screenshots
 - `logs/` — Application and task logs

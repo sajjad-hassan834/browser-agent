@@ -1,10 +1,18 @@
 import type Database from 'better-sqlite3'
+import { randomUUID } from 'crypto'
 import { BrowserWindow } from 'electron'
-import { existsSync, mkdirSync } from 'fs'
+import { existsSync, mkdirSync, statSync } from 'fs'
 import { resolve } from 'path'
-import { chromium, type BrowserContext, type Page } from 'playwright-core'
+import { chromium, type BrowserContext, type Download, type Page } from 'playwright-core'
 import { IPC_CHANNELS } from '../shared/ipc'
-import type { ActionResult, Profile, ProfileStatus, ProfileStatusEvent } from '../shared/types'
+import type {
+  ActionResult,
+  DownloadRecord,
+  Profile,
+  ProfileStatus,
+  ProfileStatusEvent
+} from '../shared/types'
+import { insertDownloadRow, uniqueFilePath } from './downloads'
 import type { AppPaths } from './paths'
 import {
   deleteProfileData,
@@ -19,6 +27,12 @@ interface OpenContextEntry {
   context: BrowserContext
   openedAt: string
   activePage: Page | null
+}
+
+export interface CompletedDownloadEvent {
+  timestampMs: number
+  record?: DownloadRecord
+  error?: string
 }
 
 function formatLaunchError(err: unknown): string {
@@ -39,11 +53,47 @@ export class BrowserManager {
   private readonly openContexts = new Map<string, OpenContextEntry>()
   private readonly statuses = new Map<string, ProfileStatus>()
   private readonly onNavigateCallbacks = new Set<(profileId: string) => void>()
+  private readonly activeTaskIdByProfile = new Map<string, string>()
+  private readonly pendingDownloadPromises = new Map<string, Set<Promise<void>>>()
+  private readonly recentDownloads = new Map<string, CompletedDownloadEvent[]>()
 
   constructor(
     private readonly db: Database.Database,
     private readonly paths: AppPaths
   ) {}
+
+  setActiveTaskId(profileId: string, taskId: string | null): void {
+    if (taskId) {
+      this.activeTaskIdByProfile.set(profileId, taskId)
+    } else {
+      this.activeTaskIdByProfile.delete(profileId)
+    }
+  }
+
+  async waitForRecentDownloads(
+    profileId: string,
+    sinceMs: number,
+    maxWaitMs = 2500
+  ): Promise<CompletedDownloadEvent[]> {
+    const deadline = Date.now() + maxWaitMs
+    // Give Playwright a short window for download event to fire
+    await new Promise((r) => setTimeout(r, 350))
+    while (Date.now() < deadline) {
+      const pending = this.pendingDownloadPromises.get(profileId)
+      if (pending && pending.size > 0) {
+        await Promise.allSettled(Array.from(pending))
+        break
+      }
+      const events = (this.recentDownloads.get(profileId) ?? []).filter(
+        (e) => e.timestampMs >= sinceMs
+      )
+      if (events.length > 0) break
+      // No download started within 350ms
+      break
+    }
+    const all = this.recentDownloads.get(profileId) ?? []
+    return all.filter((e) => e.timestampMs >= sinceMs)
+  }
 
   onPageNavigated(cb: (profileId: string) => void): () => void {
     this.onNavigateCallbacks.add(cb)
@@ -106,6 +156,57 @@ export class BrowserManager {
         this.notifyPageNavigated(profileId)
       }
     })
+    page.on('download', (download: Download) => {
+      let pendingSet = this.pendingDownloadPromises.get(profileId)
+      if (!pendingSet) {
+        pendingSet = new Set()
+        this.pendingDownloadPromises.set(profileId, pendingSet)
+      }
+      const p = this.handleDownload(profileId, download).finally(() => {
+        pendingSet?.delete(p)
+      })
+      pendingSet.add(p)
+    })
+  }
+
+  private async handleDownload(profileId: string, download: Download): Promise<void> {
+    const profileDownloadsDir = resolve(this.paths.downloadsDir, profileId)
+    const suggested = download.suggestedFilename() || 'download'
+    const { filePath, finalName } = uniqueFilePath(profileDownloadsDir, suggested)
+    const sourceUrl = download.url() || null
+    const taskId = this.activeTaskIdByProfile.get(profileId) ?? null
+
+    const pushEvent = (ev: CompletedDownloadEvent): void => {
+      const list = this.recentDownloads.get(profileId) ?? []
+      list.push(ev)
+      if (list.length > 20) list.shift()
+      this.recentDownloads.set(profileId, list)
+    }
+
+    try {
+      await download.saveAs(filePath)
+      const failure = await download.failure()
+      if (failure) {
+        pushEvent({ timestampMs: Date.now(), error: `Download failed: ${failure}` })
+        return
+      }
+      const sizeBytes = statSync(filePath).size
+      const record = insertDownloadRow(this.db, {
+        id: randomUUID(),
+        profileId,
+        taskId,
+        filename: finalName,
+        path: filePath,
+        sourceUrl,
+        sizeBytes,
+        createdAt: new Date().toISOString()
+      })
+      console.log(`[download] Saved "${finalName}" (${sizeBytes} bytes) for profile ${profileId}`)
+      pushEvent({ timestampMs: Date.now(), record })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Download failed.'
+      pushEvent({ timestampMs: Date.now(), error: msg })
+    }
   }
 
   private setStatus(profileId: string, status: ProfileStatus, lastUsedAt?: string | null): void {

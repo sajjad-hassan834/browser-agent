@@ -12,6 +12,7 @@ export interface Profile {
   id: string
   name: string
   accountLabel: string | null
+  allowedDomains: string[]
   status: ProfileStatus
   createdAt: string
   lastUsedAt: string | null
@@ -35,6 +36,7 @@ export interface SnapshotElement {
   tag: string
   type?: string
   name: string
+  href?: string
   placeholder?: string
   value?: string
   checked?: boolean
@@ -78,6 +80,17 @@ export type ExtractTextResult =
   | (ToolSuccessBase & { text: string; truncated: boolean })
   | ToolFailure
 
+export type ExtractTableResult =
+  | (ToolSuccessBase & {
+      filename: string
+      filePath: string
+      rowCount: number
+      columnCount: number
+      headers: string[]
+      previewRows: string[][]
+    })
+  | ToolFailure
+
 export type ScreenshotResult =
   | (ToolSuccessBase & { filePath: string; previewDataUrl: string })
   | ToolFailure
@@ -93,6 +106,7 @@ export interface AppSettings {
   approveSubmit: boolean
   approveDelete: boolean
   approvePayment: boolean
+  approveUpload: boolean
   enableNotifications: boolean
   hasApiKey: boolean
   apiKeyLast4: string | null
@@ -109,6 +123,7 @@ export interface SettingsUpdateInput {
   approveSubmit?: boolean
   approveDelete?: boolean
   approvePayment?: boolean
+  approveUpload?: boolean
   enableNotifications?: boolean
 }
 
@@ -129,7 +144,7 @@ export type TaskStatus =
   | 'failed'
   | 'stopped'
 
-export type ApprovalCategory = 'submit' | 'delete' | 'payment'
+export type ApprovalCategory = 'submit' | 'delete' | 'payment' | 'upload' | 'domain'
 export type ApprovalDecision = 'approve_once' | 'approve_task' | 'reject'
 
 export interface ApprovalRequest {
@@ -160,11 +175,40 @@ export interface TaskRecord {
   status: TaskStatus
   result: string | null
   costUsd: number
+  promptTokens: number | null
+  completionTokens: number | null
+  hadAttachments: boolean
   createdAt: string
   finishedAt: string | null
 }
 
 export type TaskWithSteps = TaskRecord & { steps: TaskStepRecord[] }
+
+export interface UsageSummary {
+  tasksToday: number
+  tasksMonth: number
+  completedTotal: number
+  failedTotal: number
+  costTodayUsd: number
+  costMonthUsd: number
+}
+
+export interface DownloadRecord {
+  id: string
+  profileId: string
+  taskId: string | null
+  filename: string
+  path: string
+  sourceUrl: string | null
+  sizeBytes: number
+  createdAt: string
+}
+
+export interface PickedAttachment {
+  token: string
+  name: string
+  size: number
+}
 
 export interface ActiveTaskState {
   taskId: string
@@ -259,6 +303,7 @@ export interface BrowserAgentApi {
     list: () => Promise<Profile[]>
     create: (name: string, accountLabel?: string) => Promise<ProfileMutationResult>
     update: (id: string, name: string, accountLabel?: string) => Promise<ProfileMutationResult>
+    setAllowlist: (id: string, domains: string[]) => Promise<ProfileMutationResult>
     delete: (id: string) => Promise<ActionResult>
     open: (id: string) => Promise<ActionResult>
     close: (id: string) => Promise<ActionResult>
@@ -284,6 +329,7 @@ export interface BrowserAgentApi {
     ) => Promise<ScrollToolResult>
     wait: (profileId: string, seconds: number) => Promise<NavigationToolResult>
     extractText: (profileId: string, maxChars?: number) => Promise<ExtractTextResult>
+    extractTable: (profileId: string, ref?: string, maxRows?: number) => Promise<ExtractTableResult>
     screenshot: (profileId: string) => Promise<ScreenshotResult>
   }
   settings: {
@@ -294,7 +340,12 @@ export interface BrowserAgentApi {
     testConnection: () => Promise<TestConnectionResult>
   }
   agent: {
-    runTask: (profileId: string, goal: string) => Promise<RunTaskResult>
+    runTask: (
+      profileId: string,
+      goal: string,
+      attachmentTokens?: string[]
+    ) => Promise<RunTaskResult>
+    retryTask: (taskId: string) => Promise<RunTaskResult>
     stopTask: (taskId: string) => Promise<ActionResult>
     pauseTask: (taskId: string) => Promise<ActionResult>
     resumeTask: (taskId: string) => Promise<ActionResult>
@@ -306,6 +357,15 @@ export interface BrowserAgentApi {
   tasks: {
     list: () => Promise<TaskRecord[]>
     get: (taskId: string) => Promise<TaskWithSteps | null>
+    usageSummary: () => Promise<UsageSummary>
+  }
+  downloads: {
+    list: (profileId?: string) => Promise<DownloadRecord[]>
+    openFile: (downloadId: string) => Promise<ActionResult>
+    openFolder: (downloadId: string) => Promise<ActionResult>
+  }
+  files: {
+    pickAttachments: () => Promise<PickedAttachment[]>
   }
 }
 

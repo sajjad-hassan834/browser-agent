@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react'
 import {
   AlertCircle,
+  Download,
   ExternalLink,
+  File as FileIcon,
+  FolderOpen,
+  Globe,
   Pencil,
   Plus,
   Square,
@@ -9,7 +13,7 @@ import {
   Users,
   X
 } from 'lucide-react'
-import type { Profile, ProfileStatus } from '@shared/types'
+import type { DownloadRecord, Profile, ProfileStatus } from '@shared/types'
 
 const STATUS_DISPLAY: Record<
   ProfileStatus,
@@ -73,6 +77,15 @@ export function ProfilesScreen(): React.JSX.Element {
   // Delete confirmation modal state
   const [deleteTarget, setDeleteTarget] = useState<Profile | null>(null)
 
+  // Allowlist modal state
+  const [allowlistTarget, setAllowlistTarget] = useState<Profile | null>(null)
+  const [allowlistInput, setAllowlistInput] = useState('')
+  const [allowlistError, setAllowlistError] = useState<string | null>(null)
+  const [allowlistSaving, setAllowlistSaving] = useState(false)
+
+  // Downloads list
+  const [downloads, setDownloads] = useState<DownloadRecord[]>([])
+
   useEffect(() => {
     let active = true
     window.api.profiles
@@ -89,6 +102,13 @@ export function ProfilesScreen(): React.JSX.Element {
           setLoading(false)
         }
       })
+
+    window.api.downloads
+      .list()
+      .then((dls) => {
+        if (active) setDownloads(dls)
+      })
+      .catch(() => {})
 
     const unsubscribe = window.api.profiles.onStatusChanged((event) => {
       setProfiles((prev) =>
@@ -168,6 +188,36 @@ export function ProfilesScreen(): React.JSX.Element {
 
     if (!res.ok) {
       setBannerError(res.error)
+    }
+  }
+
+  function openAllowlistModal(profile: Profile): void {
+    setAllowlistTarget(profile)
+    setAllowlistInput(profile.allowedDomains.join(', '))
+    setAllowlistError(null)
+  }
+
+  async function handleAllowlistSubmit(e: React.FormEvent): Promise<void> {
+    e.preventDefault()
+    if (!allowlistTarget) return
+    setAllowlistSaving(true)
+    setAllowlistError(null)
+    const domains = allowlistInput
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+    try {
+      const res = await window.api.profiles.setAllowlist(allowlistTarget.id, domains)
+      if (!res.ok) {
+        setAllowlistError(res.error)
+      } else {
+        setProfiles((prev) => prev.map((p) => (p.id === res.profile.id ? res.profile : p)))
+        setAllowlistTarget(null)
+      }
+    } catch (err) {
+      setAllowlistError(err instanceof Error ? err.message : 'Failed to save allowlist.')
+    } finally {
+      setAllowlistSaving(false)
     }
   }
 
@@ -281,9 +331,19 @@ export function ProfilesScreen(): React.JSX.Element {
                       </span>
                     </div>
 
-                    <div className="mt-4 text-xs text-slate-400">
-                      Last used:{' '}
-                      <span className="text-slate-600">{formatLastUsed(profile.lastUsedAt)}</span>
+                    <div className="mt-4 space-y-1 text-xs text-slate-400">
+                      <div>
+                        Last used:{' '}
+                        <span className="text-slate-600">{formatLastUsed(profile.lastUsedAt)}</span>
+                      </div>
+                      <div className="truncate">
+                        Domains:{' '}
+                        <span className="text-slate-600">
+                          {profile.allowedDomains.length > 0
+                            ? profile.allowedDomains.join(', ')
+                            : 'All allowed'}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
@@ -315,6 +375,21 @@ export function ProfilesScreen(): React.JSX.Element {
                               : 'Open'}
                         </>
                       )}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isTransitioning}
+                      onClick={() => openAllowlistModal(profile)}
+                      title="Allowed domains"
+                      aria-label={`Allowed domains for ${profile.name}`}
+                      className={`inline-flex items-center justify-center rounded-lg border border-slate-200 p-1.5 text-slate-600 transition-colors ${
+                        isTransitioning
+                          ? 'cursor-not-allowed opacity-40'
+                          : 'cursor-pointer hover:bg-slate-50 hover:text-slate-900'
+                      }`}
+                    >
+                      <Globe className="h-3.5 w-3.5" />
                     </button>
 
                     <button
@@ -352,6 +427,56 @@ export function ProfilesScreen(): React.JSX.Element {
             })}
           </div>
         )}
+
+        {/* Downloads Section */}
+        <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Download className="h-4 w-4 text-slate-500" />
+              <h2 className="text-sm font-semibold text-slate-900">Downloads</h2>
+            </div>
+            <span className="text-xs text-slate-400">{downloads.length} files</span>
+          </div>
+
+          {downloads.length === 0 ? (
+            <p className="mt-4 text-xs text-slate-400">No downloaded files yet.</p>
+          ) : (
+            <div className="mt-4 divide-y divide-slate-100">
+              {downloads.slice(0, 30).map((dl) => (
+                <div key={dl.id} className="flex items-center justify-between gap-3 py-2.5 text-xs">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <FileIcon className="h-4 w-4 shrink-0 text-slate-400" />
+                    <div className="min-w-0">
+                      <div className="truncate font-medium text-slate-800">{dl.filename}</div>
+                      <div className="text-[11px] text-slate-400">
+                        {Math.max(1, Math.round(dl.sizeBytes / 1024))} KB ·{' '}
+                        {formatLastUsed(dl.createdAt)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void window.api.downloads.openFile(dl.id)}
+                      className="cursor-pointer rounded-md border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      Open file
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void window.api.downloads.openFolder(dl.id)}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      <FolderOpen className="h-3 w-3" />
+                      Open folder
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
 
       {/* Create / Rename Modal */}
@@ -423,6 +548,57 @@ export function ProfilesScreen(): React.JSX.Element {
                     : formModal.mode === 'rename'
                       ? 'Save changes'
                       : 'Create profile'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Allowlist Modal */}
+      {allowlistTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="allowlist-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+            <h2 id="allowlist-modal-title" className="text-base font-semibold text-slate-900">
+              Allowed Domains — {allowlistTarget.name}
+            </h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Comma-separated bare domains (e.g. facebook.com, github.com). Leave empty to allow
+              all domains.
+            </p>
+
+            <form onSubmit={(e) => void handleAllowlistSubmit(e)} className="mt-4 space-y-4">
+              <input
+                id="allowlist-input"
+                type="text"
+                autoFocus
+                value={allowlistInput}
+                onChange={(e) => setAllowlistInput(e.target.value)}
+                placeholder="example.com, github.com"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
+              />
+              {allowlistError && <p className="text-xs font-medium text-red-600">{allowlistError}</p>}
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={allowlistSaving}
+                  onClick={() => setAllowlistTarget(null)}
+                  className="cursor-pointer rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={allowlistSaving}
+                  className="cursor-pointer rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                >
+                  {allowlistSaving ? 'Saving…' : 'Save domains'}
                 </button>
               </div>
             </form>

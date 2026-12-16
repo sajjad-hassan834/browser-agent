@@ -1,11 +1,13 @@
 import type Database from 'better-sqlite3'
-import { app, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain } from 'electron'
 import { IPC_CHANNELS } from '../shared/ipc'
 import type {
   ActionResult,
   ActiveTaskState,
   AppInfo,
   AppSettings,
+  DownloadRecord,
+  PickedAttachment,
   Profile,
   ProfileMutationResult,
   RunTaskResult,
@@ -13,13 +15,20 @@ import type {
   SettingsUpdateInput,
   TaskRecord,
   TaskWithSteps,
-  TestConnectionResult
+  TestConnectionResult,
+  UsageSummary
 } from '../shared/types'
 import type { AgentLoop } from './agentLoop'
 import type { BrowserManager } from './browserManager'
 import type { BrowserTools } from './browserTools'
+import {
+  listDownloads,
+  openDownloadFile,
+  openDownloadFolder,
+  pickAttachmentsDialog
+} from './downloads'
 import type { AppPaths } from './paths'
-import { createProfile, updateProfile } from './profiles'
+import { createProfile, setProfileAllowlist, updateProfile } from './profiles'
 import {
   clearApiKey,
   getSettings,
@@ -27,7 +36,7 @@ import {
   testModelConnection,
   updateSettings
 } from './settings'
-import { getTaskWithSteps, listTasks } from './tasks'
+import { getTaskWithSteps, getUsageSummary, listTasks } from './tasks'
 
 /**
  * Registers typed IPC handlers for the main process.
@@ -113,6 +122,21 @@ export function registerIpcHandlers(
     return browserManager.focusProfile(id)
   })
 
+  ipcMain.handle(
+    IPC_CHANNELS.PROFILES_SET_ALLOWLIST,
+    (_event, id: unknown, domains: unknown): ProfileMutationResult => {
+      const result = setProfileAllowlist(db, id, domains)
+      if (!result.ok) return result
+      return {
+        ok: true,
+        profile: {
+          ...result.profile,
+          status: browserManager.getStatus(result.profile.id)
+        }
+      }
+    }
+  )
+
   // Browser tools
   ipcMain.handle(IPC_CHANNELS.BROWSER_SNAPSHOT, (_event, profileId: string) => {
     return browserTools.snapshot(profileId)
@@ -162,6 +186,13 @@ export function registerIpcHandlers(
     }
   )
 
+  ipcMain.handle(
+    IPC_CHANNELS.BROWSER_EXTRACT_TABLE,
+    (_event, profileId: string, ref?: string, maxRows?: number) => {
+      return browserTools.extractTable(profileId, ref, maxRows)
+    }
+  )
+
   ipcMain.handle(IPC_CHANNELS.BROWSER_SCREENSHOT, (_event, profileId: string) => {
     return browserTools.screenshot(profileId)
   })
@@ -196,10 +227,14 @@ export function registerIpcHandlers(
   // Agent & Tasks
   ipcMain.handle(
     IPC_CHANNELS.AGENT_RUN_TASK,
-    (_event, profileId: unknown, goal: unknown): RunTaskResult => {
-      return agentLoop.runTask(profileId, goal)
+    (_event, profileId: unknown, goal: unknown, attachmentTokens?: unknown): RunTaskResult => {
+      return agentLoop.runTask(profileId, goal, attachmentTokens)
     }
   )
+
+  ipcMain.handle(IPC_CHANNELS.AGENT_RETRY_TASK, (_event, taskId: unknown): RunTaskResult => {
+    return agentLoop.retryTask(taskId)
+  })
 
   ipcMain.handle(IPC_CHANNELS.AGENT_STOP_TASK, (_event, taskId: unknown): ActionResult => {
     return agentLoop.stopTask(taskId)
@@ -241,4 +276,35 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.TASKS_GET, (_event, taskId: string): TaskWithSteps | null => {
     return getTaskWithSteps(db, taskId)
   })
+
+  ipcMain.handle(IPC_CHANNELS.TASKS_USAGE_SUMMARY, (): UsageSummary => {
+    return getUsageSummary(db)
+  })
+
+  // Downloads & Attachments
+  ipcMain.handle(IPC_CHANNELS.DOWNLOADS_LIST, (_event, profileId?: string): DownloadRecord[] => {
+    return listDownloads(db, profileId)
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.DOWNLOADS_OPEN_FILE,
+    (_event, downloadId: unknown): Promise<ActionResult> => {
+      return openDownloadFile(db, paths.downloadsDir, downloadId)
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.DOWNLOADS_OPEN_FOLDER,
+    (_event, downloadId: unknown): Promise<ActionResult> => {
+      return openDownloadFolder(db, paths.downloadsDir, downloadId)
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.FILES_PICK_ATTACHMENTS,
+    (event): Promise<PickedAttachment[]> => {
+      const win = BrowserWindow.fromWebContents(event.sender) ?? undefined
+      return pickAttachmentsDialog(win)
+    }
+  )
 }

@@ -92,6 +92,7 @@ export async function collectPageSnapshot(
       tag: string
       type?: string
       name: string
+      href?: string
       placeholder?: string
       value?: string
       checked?: boolean
@@ -192,6 +193,11 @@ export async function collectPageSnapshot(
           ? true
           : undefined
 
+      const href =
+        tag === 'a' && (el as HTMLAnchorElement).href
+          ? (el as HTMLAnchorElement).href.slice(0, 300)
+          : undefined
+
       const focused = el === document.activeElement ? true : undefined
 
       const rect = el.getBoundingClientRect()
@@ -213,6 +219,7 @@ export async function collectPageSnapshot(
         tag,
         type: inputType,
         name,
+        href,
         placeholder,
         value,
         checked,
@@ -240,6 +247,7 @@ export async function collectPageSnapshot(
         inViewport: item.inViewport
       }
       if (item.type) entry.type = item.type
+      if (item.href) entry.href = item.href
       if (item.placeholder) entry.placeholder = item.placeholder
       if (item.value !== undefined) entry.value = item.value
       if (item.checked !== undefined) entry.checked = item.checked

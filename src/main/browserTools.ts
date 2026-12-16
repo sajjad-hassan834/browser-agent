@@ -1,7 +1,9 @@
-import { mkdirSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { randomUUID } from 'crypto'
+import { mkdirSync, statSync, writeFileSync } from 'fs'
+import { join, resolve } from 'path'
 import type { Page } from 'playwright-core'
 import type {
+  ExtractTableResult,
   ExtractTextResult,
   NavigationToolResult,
   ScreenshotResult,
@@ -9,6 +11,7 @@ import type {
   SnapshotResult
 } from '../shared/types'
 import type { BrowserManager } from './browserManager'
+import { insertDownloadRow, MAX_ATTACHMENT_BYTES, uniqueFilePath } from './downloads'
 import type { AppPaths } from './paths'
 import { collectPageSnapshot, invalidateSnapshotRefs, resolveSnapshotRef } from './snapshot'
 
@@ -94,6 +97,7 @@ function validateAndNormalizeUrl(
 
 export class BrowserTools {
   constructor(
+    private readonly db: import('better-sqlite3').Database,
     private readonly browserManager: BrowserManager,
     private readonly paths: AppPaths
   ) {
@@ -479,6 +483,245 @@ export class BrowserTools {
       const durationMs = Date.now() - start
       const error = formatError(err, 'Failed to extract page text.')
       logTool('extractText', active.profileName, false, durationMs, error)
+      return { ok: false, error, durationMs }
+    }
+  }
+
+  async uploadFile(
+    profileId: string,
+    ref: string,
+    filePath: string
+  ): Promise<NavigationToolResult> {
+    const start = Date.now()
+    const active = this.browserManager.getActivePage(profileId)
+    if (!active.ok) {
+      const durationMs = Date.now() - start
+      logTool('uploadFile', profileId, false, durationMs, active.error)
+      return { ok: false, error: active.error, durationMs }
+    }
+
+    try {
+      const st = statSync(filePath)
+      if (!st.isFile()) {
+        const durationMs = Date.now() - start
+        const error = 'Attachment is not a regular file.'
+        logTool('uploadFile', active.profileName, false, durationMs, error)
+        return { ok: false, error, durationMs }
+      }
+      if (st.size > MAX_ATTACHMENT_BYTES) {
+        const durationMs = Date.now() - start
+        const error = 'Attachment exceeds the 50 MB size limit.'
+        logTool('uploadFile', active.profileName, false, durationMs, error)
+        return { ok: false, error, durationMs }
+      }
+    } catch {
+      const durationMs = Date.now() - start
+      const error = 'Attached file could not be read on disk.'
+      logTool('uploadFile', active.profileName, false, durationMs, error)
+      return { ok: false, error, durationMs }
+    }
+
+    const locator = resolveSnapshotRef(profileId, active.page, ref)
+    if (!locator) {
+      const durationMs = Date.now() - start
+      const error = 'Element ref is stale — take a new snapshot.'
+      logTool('uploadFile', active.profileName, false, durationMs, error)
+      return { ok: false, error, durationMs }
+    }
+
+    try {
+      if ((await locator.count()) === 0) {
+        const durationMs = Date.now() - start
+        const error = 'Element ref is stale — take a new snapshot.'
+        logTool('uploadFile', active.profileName, false, durationMs, error)
+        return { ok: false, error, durationMs }
+      }
+
+      const target = locator.first()
+      const isFileInput = await target.evaluate(
+        (el) =>
+          el.tagName.toLowerCase() === 'input' &&
+          (el as HTMLInputElement).type.toLowerCase() === 'file'
+      )
+
+      if (isFileInput) {
+        await target.setInputFiles(filePath, { timeout: 10000 })
+      } else {
+        const [chooser] = await Promise.all([
+          active.page.waitForEvent('filechooser', { timeout: 5000 }),
+          target.click({ timeout: 5000 })
+        ])
+        await chooser.setFiles(filePath)
+      }
+
+      const meta = await getPageMeta(active.page)
+      const durationMs = Date.now() - start
+      logTool('uploadFile', active.profileName, true, durationMs)
+      return { ok: true, ...meta, durationMs }
+    } catch (err) {
+      const durationMs = Date.now() - start
+      const error = formatError(err, 'Failed to upload file to element.')
+      logTool('uploadFile', active.profileName, false, durationMs, error)
+      return { ok: false, error, durationMs }
+    }
+  }
+
+  async extractTable(
+    profileId: string,
+    ref?: string,
+    maxRows = 500,
+    taskId: string | null = null
+  ): Promise<ExtractTableResult> {
+    const start = Date.now()
+    const active = this.browserManager.getActivePage(profileId)
+    if (!active.ok) {
+      const durationMs = Date.now() - start
+      logTool('extractTable', profileId, false, durationMs, active.error)
+      return { ok: false, error: active.error, durationMs }
+    }
+
+    const rowCap = Math.max(1, Math.min(500, Number.isFinite(maxRows) ? maxRows : 500))
+
+    try {
+      const extracted = await active.page.evaluate(
+        ({ targetRef, capRows }) => {
+          const MAX_COLS = 30
+          const MAX_CELL = 500
+
+          let chosen: HTMLTableElement | null = null
+          if (targetRef) {
+            const el = document.querySelector(`[data-ba-ref="${targetRef}"]`)
+            if (el) {
+              chosen = el.closest('table')
+            }
+          }
+
+          if (!chosen) {
+            let bestScore = 0
+            for (const table of document.querySelectorAll('table')) {
+              const style = window.getComputedStyle(table)
+              if (style.display === 'none' || style.visibility === 'hidden') continue
+              const rect = table.getBoundingClientRect()
+              if (rect.width === 0 || rect.height === 0) continue
+              const cellCount = table.querySelectorAll('th, td').length
+              if (cellCount > bestScore) {
+                bestScore = cellCount
+                chosen = table as HTMLTableElement
+              }
+            }
+          }
+
+          if (!chosen) return null
+
+          const cleanCell = (el: Element): string =>
+            (el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_CELL)
+
+          const allTrs = Array.from(chosen.querySelectorAll('tr'))
+          if (allTrs.length === 0) return null
+
+          let headers: string[] = []
+          let bodyStartIdx = 0
+
+          const theadRow = chosen.querySelector('thead tr')
+          if (theadRow) {
+            headers = Array.from(theadRow.querySelectorAll('th, td'))
+              .slice(0, MAX_COLS)
+              .map(cleanCell)
+            const firstBodyIdx = allTrs.findIndex((tr) => !tr.closest('thead'))
+            bodyStartIdx = firstBodyIdx >= 0 ? firstBodyIdx : allTrs.length
+          } else {
+            const firstCells = Array.from(allTrs[0].querySelectorAll('th, td'))
+            const hasTh = firstCells.some((c) => c.tagName.toLowerCase() === 'th')
+            if (hasTh) {
+              headers = firstCells.slice(0, MAX_COLS).map(cleanCell)
+              bodyStartIdx = 1
+            } else {
+              const colCount = Math.min(MAX_COLS, firstCells.length)
+              headers = Array.from({ length: colCount }, (_, i) => `Column ${i + 1}`)
+              bodyStartIdx = 0
+            }
+          }
+
+          const rows: string[][] = []
+          for (let i = bodyStartIdx; i < allTrs.length && rows.length < capRows; i++) {
+            const tr = allTrs[i]
+            if (tr.closest('thead')) continue
+            const cells = Array.from(tr.querySelectorAll('th, td'))
+              .slice(0, MAX_COLS)
+              .map(cleanCell)
+            if (cells.length > 0) {
+              rows.push(cells)
+            }
+          }
+
+          const columnCount = Math.max(
+            headers.length,
+            rows.reduce((m, r) => Math.max(m, r.length), 0)
+          )
+
+          return { headers, rows, columnCount }
+        },
+        { targetRef: ref ?? null, capRows: rowCap }
+      )
+
+      if (!extracted) {
+        const durationMs = Date.now() - start
+        const error = 'No table found on this page.'
+        logTool('extractTable', active.profileName, false, durationMs, error)
+        return { ok: false, error, durationMs }
+      }
+
+      const csvEscape = (cell: string): string => {
+        if (/[",\r\n]/.test(cell)) {
+          return `"${cell.replace(/"/g, '""')}"`
+        }
+        return cell
+      }
+
+      const csvLines: string[] = []
+      if (extracted.headers.length > 0) {
+        csvLines.push(extracted.headers.map(csvEscape).join(','))
+      }
+      for (const row of extracted.rows) {
+        csvLines.push(row.map(csvEscape).join(','))
+      }
+      const csvContent = '\uFEFF' + csvLines.join('\r\n')
+
+      const extractsDir = resolve(this.paths.downloadsDir, profileId, 'extracts')
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
+      const { filePath, finalName } = uniqueFilePath(extractsDir, `${timestamp}-table.csv`)
+      writeFileSync(filePath, csvContent, 'utf8')
+      const sizeBytes = statSync(filePath).size
+
+      const meta = await getPageMeta(active.page)
+      insertDownloadRow(this.db, {
+        id: randomUUID(),
+        profileId,
+        taskId,
+        filename: finalName,
+        path: filePath,
+        sourceUrl: meta.url || null,
+        sizeBytes,
+        createdAt: new Date().toISOString()
+      })
+
+      const durationMs = Date.now() - start
+      logTool('extractTable', active.profileName, true, durationMs)
+      return {
+        ok: true,
+        ...meta,
+        durationMs,
+        filename: finalName,
+        filePath,
+        rowCount: extracted.rows.length,
+        columnCount: extracted.columnCount,
+        headers: extracted.headers,
+        previewRows: extracted.rows.slice(0, 5)
+      }
+    } catch (err) {
+      const durationMs = Date.now() - start
+      const error = formatError(err, 'Failed to extract table.')
+      logTool('extractTable', active.profileName, false, durationMs, error)
       return { ok: false, error, durationMs }
     }
   }

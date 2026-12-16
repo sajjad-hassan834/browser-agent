@@ -15,7 +15,7 @@ export default function App(): React.JSX.Element {
       <main className="flex-1 overflow-hidden">
         {activeScreen === 'new-task' && <NewTaskScreen />}
         {activeScreen === 'profiles' && <ProfilesScreen />}
-        {activeScreen === 'history' && <HistoryScreen />}
+        {activeScreen === 'history' && <HistoryScreen onNavigate={setActiveScreen} />}
         {activeScreen === 'settings' && <SettingsScreen />}
       </main>
     </div>
