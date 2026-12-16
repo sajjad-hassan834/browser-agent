@@ -1,6 +1,14 @@
 import { useEffect, useState } from 'react'
-import { Play, Activity } from 'lucide-react'
-import type { CostMode, Profile } from '@shared/types'
+import {
+  Activity,
+  AlertCircle,
+  CheckCircle2,
+  HelpCircle,
+  Play,
+  Square,
+  XCircle
+} from 'lucide-react'
+import type { CostMode, Profile, TaskStatus } from '@shared/types'
 import { ManualBrowserTestPanel } from './ManualBrowserTestPanel'
 
 const COST_MODES: Array<{ id: CostMode; label: string; description: string }> = [
@@ -15,11 +23,44 @@ const EXAMPLE_COMMANDS = [
   'Open GitHub notifications and list pull requests waiting for my review.'
 ]
 
+interface TimelineStep {
+  stepIndex: number
+  tool: string
+  detail: string
+  ok: boolean
+  durationMs: number
+}
+
+interface ActiveTimeline {
+  taskId: string
+  goal: string
+  status: TaskStatus
+  steps: TimelineStep[]
+  promptTokens: number
+  completionTokens: number
+  costUsd: number
+  costEstimated: boolean
+  latestScreenshotUrl?: string
+  result?: string
+  durationMs?: number
+}
+
+const STATUS_BADGE: Record<TaskStatus, { label: string; className: string }> = {
+  running: { label: 'Running', className: 'bg-blue-50 text-blue-700' },
+  completed: { label: 'Completed', className: 'bg-emerald-50 text-emerald-700' },
+  needs_user: { label: 'Waiting for you', className: 'bg-amber-50 text-amber-800' },
+  stopped: { label: 'Stopped', className: 'bg-slate-100 text-slate-700' },
+  failed: { label: 'Failed', className: 'bg-red-50 text-red-700' }
+}
+
 export function NewTaskScreen(): React.JSX.Element {
   const [command, setCommand] = useState('')
   const [costMode, setCostMode] = useState<CostMode>('balanced')
   const [profiles, setProfiles] = useState<Profile[]>([])
   const [selectedProfileId, setSelectedProfileId] = useState('')
+  const [hasApiKey, setHasApiKey] = useState(false)
+  const [runError, setRunError] = useState<string | null>(null)
+  const [timeline, setTimeline] = useState<ActiveTimeline | null>(null)
 
   useEffect(() => {
     let active = true
@@ -34,11 +75,16 @@ export function NewTaskScreen(): React.JSX.Element {
           )
         }
       })
-      .catch(() => {
-        // Keep empty state on failure
-      })
+      .catch(() => {})
 
-    const unsubscribe = window.api.profiles.onStatusChanged((event) => {
+    window.api.settings
+      .get()
+      .then((s) => {
+        if (active) setHasApiKey(s.hasApiKey)
+      })
+      .catch(() => {})
+
+    const unsubProfile = window.api.profiles.onStatusChanged((event) => {
       setProfiles((prev) =>
         prev.map((p) =>
           p.id === event.profileId
@@ -52,13 +98,88 @@ export function NewTaskScreen(): React.JSX.Element {
       )
     })
 
+    const unsubTask = window.api.agent.onTaskEvent((event) => {
+      if (event.type === 'started') {
+        setTimeline({
+          taskId: event.taskId,
+          goal: event.goal,
+          status: 'running',
+          steps: [],
+          promptTokens: 0,
+          completionTokens: 0,
+          costUsd: 0,
+          costEstimated: false
+        })
+      } else if (event.type === 'step') {
+        setTimeline((prev) => {
+          if (!prev || prev.taskId !== event.taskId) return prev
+          return {
+            ...prev,
+            steps: [
+              ...prev.steps,
+              {
+                stepIndex: event.stepIndex,
+                tool: event.tool,
+                detail: event.detail,
+                ok: event.ok,
+                durationMs: event.durationMs
+              }
+            ],
+            promptTokens: event.promptTokens,
+            completionTokens: event.completionTokens,
+            costUsd: event.costUsd,
+            costEstimated: event.costEstimated,
+            latestScreenshotUrl: event.screenshotPreviewDataUrl ?? prev.latestScreenshotUrl
+          }
+        })
+      } else if (event.type === 'finished') {
+        setTimeline((prev) => {
+          if (!prev || prev.taskId !== event.taskId) return prev
+          return {
+            ...prev,
+            status: event.status,
+            result: event.result,
+            costUsd: event.costUsd,
+            costEstimated: event.costEstimated,
+            promptTokens: event.promptTokens,
+            completionTokens: event.completionTokens,
+            durationMs: event.durationMs
+          }
+        })
+      }
+    })
+
     return () => {
       active = false
-      unsubscribe()
+      unsubProfile()
+      unsubTask()
     }
   }, [])
 
   const selectedProfile = profiles.find((p) => p.id === selectedProfileId)
+  const isRunning = timeline?.status === 'running'
+
+  let disabledHint: string | null = null
+  if (!selectedProfile) disabledHint = 'Create and select a profile first.'
+  else if (!hasApiKey) disabledHint = 'Add your model API key in Settings first.'
+  else if (!command.trim()) disabledHint = 'Describe a task to run.'
+  else if (isRunning) disabledHint = 'A task is currently running.'
+
+  const canRun = disabledHint === null
+
+  async function handleRun(): Promise<void> {
+    if (!canRun || !selectedProfile) return
+    setRunError(null)
+    const res = await window.api.agent.runTask(selectedProfile.id, command)
+    if (!res.ok) {
+      setRunError(res.error)
+    }
+  }
+
+  async function handleStop(): Promise<void> {
+    if (!timeline) return
+    await window.api.agent.stopTask(timeline.taskId)
+  }
 
   async function handleOpenProfile(profileId: string): Promise<void> {
     await window.api.profiles.open(profileId)
@@ -82,7 +203,7 @@ export function NewTaskScreen(): React.JSX.Element {
               </label>
               <textarea
                 id="task-command"
-                rows={6}
+                rows={5}
                 value={command}
                 onChange={(e) => setCommand(e.target.value)}
                 placeholder="Describe the task…"
@@ -123,7 +244,10 @@ export function NewTaskScreen(): React.JSX.Element {
               </div>
 
               <div>
-                <span className="block text-xs font-medium text-slate-700">Cost Mode</span>
+                <div className="flex items-center justify-between">
+                  <span className="block text-xs font-medium text-slate-700">Cost Mode</span>
+                  <span className="text-[11px] text-slate-400">Visual only</span>
+                </div>
                 <div
                   role="radiogroup"
                   aria-label="Cost Mode"
@@ -137,7 +261,7 @@ export function NewTaskScreen(): React.JSX.Element {
                         type="button"
                         role="radio"
                         aria-checked={selected}
-                        title={mode.description}
+                        title={`${mode.description} (model routing comes in a later step)`}
                         onClick={() => setCostMode(mode.id)}
                         className={`cursor-pointer rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
                           selected
@@ -153,12 +277,29 @@ export function NewTaskScreen(): React.JSX.Element {
               </div>
             </div>
 
+            {runError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                <span>{runError}</span>
+              </div>
+            )}
+
             <div className="flex items-center justify-between border-t border-slate-100 pt-4">
-              <span className="text-xs text-slate-400">Task execution unlocks in Step 4.</span>
+              <span className="text-xs text-slate-400">
+                {disabledHint ?? 'Ready to run using configured model in Settings.'}
+              </span>
               <button
                 type="button"
-                disabled
-                className="inline-flex cursor-not-allowed items-center gap-2 rounded-lg bg-blue-600/40 px-4 py-2 text-sm font-medium text-white opacity-70"
+                disabled={!canRun}
+                onClick={() => void handleRun()}
+                className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium text-white transition-colors ${
+                  canRun
+                    ? 'cursor-pointer bg-blue-600 hover:bg-blue-700'
+                    : 'cursor-not-allowed bg-blue-600/40 opacity-70'
+                }`}
               >
                 <Play className="h-4 w-4" />
                 Run
@@ -186,16 +327,128 @@ export function NewTaskScreen(): React.JSX.Element {
         </div>
       </div>
 
+      {/* Live Activity Timeline */}
       <aside className="flex w-full flex-col border-t border-slate-200 bg-white md:w-80 md:border-t-0 md:border-l lg:w-96">
-        <div className="flex items-center gap-2 border-b border-slate-200 px-5 py-4">
-          <Activity className="h-4 w-4 text-slate-500" />
-          <h2 className="text-sm font-semibold text-slate-900">Activity</h2>
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+          <div className="flex items-center gap-2">
+            <Activity className="h-4 w-4 text-slate-500" />
+            <h2 className="text-sm font-semibold text-slate-900">Activity</h2>
+          </div>
+
+          {timeline && (
+            <div className="flex items-center gap-2">
+              <span
+                className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${STATUS_BADGE[timeline.status].className}`}
+              >
+                {STATUS_BADGE[timeline.status].label}
+              </span>
+              {timeline.status === 'running' && (
+                <button
+                  type="button"
+                  onClick={() => void handleStop()}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-red-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-red-700"
+                >
+                  <Square className="h-3 w-3" />
+                  Stop
+                </button>
+              )}
+            </div>
+          )}
         </div>
-        <div className="flex flex-1 items-center justify-center p-6 text-center">
-          <p className="max-w-xs text-sm text-slate-400">
-            Steps will appear here while a task runs
-          </p>
-        </div>
+
+        {!timeline ? (
+          <div className="flex flex-1 items-center justify-center p-6 text-center">
+            <p className="max-w-xs text-sm text-slate-400">
+              Steps will appear here while a task runs
+            </p>
+          </div>
+        ) : (
+          <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
+            <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+              <span>
+                Tokens:{' '}
+                <span className="font-mono font-medium text-slate-900">
+                  {(timeline.promptTokens + timeline.completionTokens).toLocaleString()}
+                </span>
+              </span>
+              <span>
+                Cost:{' '}
+                <span className="font-mono font-medium text-slate-900">
+                  ${timeline.costUsd.toFixed(4)}
+                  {timeline.costEstimated ? ' (est.)' : ''}
+                </span>
+              </span>
+            </div>
+
+            {timeline.latestScreenshotUrl && (
+              <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
+                <img
+                  src={timeline.latestScreenshotUrl}
+                  alt="Latest step screenshot"
+                  className="max-h-40 w-full object-contain"
+                />
+              </div>
+            )}
+
+            <div className="space-y-2">
+              {timeline.steps.map((step) => (
+                <div
+                  key={step.stepIndex}
+                  className="flex items-start gap-2 rounded-lg border border-slate-200/80 bg-white px-3 py-2 text-xs"
+                >
+                  <span className="mt-0.5 font-mono text-[11px] font-semibold text-slate-400">
+                    #{step.stepIndex}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-medium text-slate-800">{step.tool}</span>
+                      <span className="text-[11px] text-slate-400">{step.durationMs}ms</span>
+                    </div>
+                    <p className="mt-0.5 break-words text-slate-600">{step.detail}</p>
+                  </div>
+                  {step.ok ? (
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                  ) : (
+                    <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600" />
+                  )}
+                </div>
+              ))}
+            </div>
+
+            {timeline.status !== 'running' && timeline.result !== undefined && (
+              <div
+                className={`rounded-xl border p-4 text-xs ${
+                  timeline.status === 'needs_user'
+                    ? 'border-amber-200 bg-amber-50 text-amber-950'
+                    : timeline.status === 'completed'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+                      : timeline.status === 'stopped'
+                        ? 'border-slate-200 bg-slate-100 text-slate-800'
+                        : 'border-red-200 bg-red-50 text-red-900'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 font-semibold">
+                  {timeline.status === 'needs_user' && <HelpCircle className="h-4 w-4" />}
+                  <span>
+                    {timeline.status === 'needs_user'
+                      ? 'Waiting for you:'
+                      : STATUS_BADGE[timeline.status].label}
+                  </span>
+                </div>
+                <p className="mt-1.5 whitespace-pre-wrap text-sm">{timeline.result}</p>
+                <div className="mt-3 flex items-center justify-between border-t border-black/10 pt-2 text-[11px] opacity-75">
+                  <span>
+                    Total: ${timeline.costUsd.toFixed(4)}
+                    {timeline.costEstimated ? ' (est.)' : ''}
+                  </span>
+                  {timeline.durationMs !== undefined && (
+                    <span>{(timeline.durationMs / 1000).toFixed(1)}s</span>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </aside>
     </div>
   )

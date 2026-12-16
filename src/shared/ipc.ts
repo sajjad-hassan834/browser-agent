@@ -16,5 +16,15 @@ export const IPC_CHANNELS = {
   BROWSER_SCROLL: 'browser:scroll',
   BROWSER_WAIT: 'browser:wait',
   BROWSER_EXTRACT_TEXT: 'browser:extractText',
-  BROWSER_SCREENSHOT: 'browser:screenshot'
+  BROWSER_SCREENSHOT: 'browser:screenshot',
+  SETTINGS_GET: 'settings:get',
+  SETTINGS_UPDATE: 'settings:update',
+  SETTINGS_SET_API_KEY: 'settings:setApiKey',
+  SETTINGS_CLEAR_API_KEY: 'settings:clearApiKey',
+  SETTINGS_TEST_CONNECTION: 'settings:testConnection',
+  AGENT_RUN_TASK: 'agent:runTask',
+  AGENT_STOP_TASK: 'agent:stopTask',
+  AGENT_TASK_EVENT: 'agent:taskEvent',
+  TASKS_LIST: 'tasks:list',
+  TASKS_GET: 'tasks:get'
 } as const

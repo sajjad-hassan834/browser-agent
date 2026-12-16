@@ -1,6 +1,71 @@
-import { History } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { ChevronDown, ChevronRight, History } from 'lucide-react'
+import type { TaskRecord, TaskStatus, TaskWithSteps } from '@shared/types'
+
+const STATUS_BADGE: Record<TaskStatus, { label: string; className: string }> = {
+  running: { label: 'Running', className: 'bg-blue-50 text-blue-700' },
+  completed: { label: 'Completed', className: 'bg-emerald-50 text-emerald-700' },
+  needs_user: { label: 'Needs user', className: 'bg-amber-50 text-amber-800' },
+  stopped: { label: 'Stopped', className: 'bg-slate-100 text-slate-700' },
+  failed: { label: 'Failed', className: 'bg-red-50 text-red-700' }
+}
+
+function formatDuration(startIso: string, endIso: string | null): string {
+  if (!endIso) return '—'
+  const ms = new Date(endIso).getTime() - new Date(startIso).getTime()
+  if (!Number.isFinite(ms) || ms < 0) return '—'
+  return `${(ms / 1000).toFixed(1)}s`
+}
+
+function formatDate(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit'
+  })
+}
 
 export function HistoryScreen(): React.JSX.Element {
+  const [tasks, setTasks] = useState<TaskRecord[]>([])
+  const [loading, setLoading] = useState(true)
+  const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [expandedDetails, setExpandedDetails] = useState<Record<string, TaskWithSteps>>({})
+
+  useEffect(() => {
+    let active = true
+    window.api.tasks
+      .list()
+      .then((list) => {
+        if (active) {
+          setTasks(list)
+          setLoading(false)
+        }
+      })
+      .catch(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  async function toggleExpand(taskId: string): Promise<void> {
+    if (expandedId === taskId) {
+      setExpandedId(null)
+      return
+    }
+    setExpandedId(taskId)
+    if (!expandedDetails[taskId]) {
+      const full = await window.api.tasks.get(taskId)
+      if (full) {
+        setExpandedDetails((prev) => ({ ...prev, [taskId]: full }))
+      }
+    }
+  }
+
   return (
     <div className="h-full overflow-y-auto p-8">
       <div className="mx-auto max-w-4xl space-y-6">
@@ -11,12 +76,112 @@ export function HistoryScreen(): React.JSX.Element {
           </p>
         </div>
 
-        <div className="flex min-h-80 flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
-          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-400">
-            <History className="h-5 w-5" />
+        {loading ? (
+          <div className="flex min-h-80 items-center justify-center rounded-xl border border-slate-200 bg-white p-10 text-sm text-slate-400">
+            Loading task history…
           </div>
-          <p className="mt-4 text-sm font-medium text-slate-600">No tasks yet</p>
-        </div>
+        ) : tasks.length === 0 ? (
+          <div className="flex min-h-80 flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
+            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-400">
+              <History className="h-5 w-5" />
+            </div>
+            <p className="mt-4 text-sm font-medium text-slate-600">No tasks yet</p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {tasks.map((task) => {
+              const badge = STATUS_BADGE[task.status]
+              const isExpanded = expandedId === task.id
+              const detail = expandedDetails[task.id]
+
+              return (
+                <div
+                  key={task.id}
+                  className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs"
+                >
+                  <button
+                    type="button"
+                    onClick={() => void toggleExpand(task.id)}
+                    className="flex w-full cursor-pointer items-center justify-between gap-4 px-5 py-4 text-left hover:bg-slate-50/60"
+                  >
+                    <div className="flex min-w-0 items-start gap-3">
+                      {isExpanded ? (
+                        <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
+                      ) : (
+                        <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
+                      )}
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-slate-900">{task.goal}</p>
+                        <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-slate-500">
+                          <span>Profile: {task.profileName ?? 'Deleted profile'}</span>
+                          <span>{formatDate(task.createdAt)}</span>
+                          <span>Duration: {formatDuration(task.createdAt, task.finishedAt)}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-3">
+                      <span className="font-mono text-xs text-slate-600">
+                        ${task.costUsd.toFixed(4)}
+                      </span>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${badge.className}`}
+                      >
+                        {badge.label}
+                      </span>
+                    </div>
+                  </button>
+
+                  {isExpanded && (
+                    <div className="space-y-4 border-t border-slate-100 bg-slate-50/50 px-5 py-4 text-xs">
+                      {task.result && (
+                        <div>
+                          <div className="font-semibold text-slate-700">Result</div>
+                          <p className="mt-1 whitespace-pre-wrap rounded-lg border border-slate-200 bg-white p-3 text-slate-800">
+                            {task.result}
+                          </p>
+                        </div>
+                      )}
+
+                      <div>
+                        <div className="font-semibold text-slate-700">
+                          Steps {detail ? `(${detail.steps.length})` : ''}
+                        </div>
+                        {!detail ? (
+                          <p className="mt-1 text-slate-400">Loading steps…</p>
+                        ) : detail.steps.length === 0 ? (
+                          <p className="mt-1 text-slate-400">No steps recorded.</p>
+                        ) : (
+                          <div className="mt-2 space-y-1.5">
+                            {detail.steps.map((step) => (
+                              <div
+                                key={step.id}
+                                className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2"
+                              >
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <span className="font-mono font-semibold text-slate-400">
+                                    #{step.stepIndex}
+                                  </span>
+                                  <span className="font-mono font-medium text-slate-800">
+                                    {step.tool}
+                                  </span>
+                                  <span className="truncate text-slate-600">{step.detail}</span>
+                                </div>
+                                <span className="shrink-0 text-[11px] text-slate-400">
+                                  {formatDate(step.createdAt)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
       </div>
     </div>
   )

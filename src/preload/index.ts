@@ -1,6 +1,11 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import { IPC_CHANNELS } from '../shared/ipc'
-import type { BrowserAgentApi, ProfileStatusEvent } from '../shared/types'
+import type {
+  BrowserAgentApi,
+  ProfileStatusEvent,
+  SettingsUpdateInput,
+  TaskEvent
+} from '../shared/types'
 
 const api: BrowserAgentApi = {
   getAppInfo: () => ipcRenderer.invoke(IPC_CHANNELS.APP_GET_INFO),
@@ -43,6 +48,32 @@ const api: BrowserAgentApi = {
       ipcRenderer.invoke(IPC_CHANNELS.BROWSER_EXTRACT_TEXT, profileId, maxChars),
     screenshot: (profileId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.BROWSER_SCREENSHOT, profileId)
+  },
+  settings: {
+    get: () => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_GET),
+    update: (input: SettingsUpdateInput) =>
+      ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_UPDATE, input),
+    setApiKey: (apiKey: string) => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_SET_API_KEY, apiKey),
+    clearApiKey: () => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_CLEAR_API_KEY),
+    testConnection: () => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_TEST_CONNECTION)
+  },
+  agent: {
+    runTask: (profileId: string, goal: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.AGENT_RUN_TASK, profileId, goal),
+    stopTask: (taskId: string) => ipcRenderer.invoke(IPC_CHANNELS.AGENT_STOP_TASK, taskId),
+    onTaskEvent: (callback: (event: TaskEvent) => void) => {
+      const listener = (_ipcEvent: IpcRendererEvent, payload: TaskEvent): void => {
+        callback(payload)
+      }
+      ipcRenderer.on(IPC_CHANNELS.AGENT_TASK_EVENT, listener)
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.AGENT_TASK_EVENT, listener)
+      }
+    }
+  },
+  tasks: {
+    list: () => ipcRenderer.invoke(IPC_CHANNELS.TASKS_LIST),
+    get: (taskId: string) => ipcRenderer.invoke(IPC_CHANNELS.TASKS_GET, taskId)
   }
 }
 

@@ -1,11 +1,32 @@
 import type Database from 'better-sqlite3'
 import { app, ipcMain } from 'electron'
 import { IPC_CHANNELS } from '../shared/ipc'
-import type { ActionResult, AppInfo, Profile, ProfileMutationResult } from '../shared/types'
+import type {
+  ActionResult,
+  AppInfo,
+  AppSettings,
+  Profile,
+  ProfileMutationResult,
+  RunTaskResult,
+  SettingsMutationResult,
+  SettingsUpdateInput,
+  TaskRecord,
+  TaskWithSteps,
+  TestConnectionResult
+} from '../shared/types'
+import type { AgentLoop } from './agentLoop'
 import type { BrowserManager } from './browserManager'
 import type { BrowserTools } from './browserTools'
 import type { AppPaths } from './paths'
 import { createProfile, updateProfile } from './profiles'
+import {
+  clearApiKey,
+  getSettings,
+  setApiKey,
+  testModelConnection,
+  updateSettings
+} from './settings'
+import { getTaskWithSteps, listTasks } from './tasks'
 
 /**
  * Registers typed IPC handlers for the main process.
@@ -14,7 +35,8 @@ export function registerIpcHandlers(
   db: Database.Database,
   paths: AppPaths,
   browserManager: BrowserManager,
-  browserTools: BrowserTools
+  browserTools: BrowserTools,
+  agentLoop: AgentLoop
 ): void {
   ipcMain.handle(IPC_CHANNELS.APP_GET_INFO, (): AppInfo => {
     return {
@@ -26,6 +48,7 @@ export function registerIpcHandlers(
     }
   })
 
+  // Profiles
   ipcMain.handle(IPC_CHANNELS.PROFILES_LIST, (): Profile[] => {
     return browserManager.listProfiles()
   })
@@ -133,5 +156,52 @@ export function registerIpcHandlers(
 
   ipcMain.handle(IPC_CHANNELS.BROWSER_SCREENSHOT, (_event, profileId: string) => {
     return browserTools.screenshot(profileId)
+  })
+
+  // Settings
+  ipcMain.handle(IPC_CHANNELS.SETTINGS_GET, (): AppSettings => {
+    return getSettings(db)
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.SETTINGS_UPDATE,
+    (_event, input: SettingsUpdateInput): SettingsMutationResult => {
+      return updateSettings(db, input)
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.SETTINGS_SET_API_KEY,
+    (_event, apiKey: unknown): SettingsMutationResult => {
+      return setApiKey(db, apiKey)
+    }
+  )
+
+  ipcMain.handle(IPC_CHANNELS.SETTINGS_CLEAR_API_KEY, (): SettingsMutationResult => {
+    return clearApiKey(db)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.SETTINGS_TEST_CONNECTION, (): Promise<TestConnectionResult> => {
+    return testModelConnection(db)
+  })
+
+  // Agent & Tasks
+  ipcMain.handle(
+    IPC_CHANNELS.AGENT_RUN_TASK,
+    (_event, profileId: unknown, goal: unknown): RunTaskResult => {
+      return agentLoop.runTask(profileId, goal)
+    }
+  )
+
+  ipcMain.handle(IPC_CHANNELS.AGENT_STOP_TASK, (_event, taskId: unknown): ActionResult => {
+    return agentLoop.stopTask(taskId)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.TASKS_LIST, (): TaskRecord[] => {
+    return listTasks(db)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.TASKS_GET, (_event, taskId: string): TaskWithSteps | null => {
+    return getTaskWithSteps(db, taskId)
   })
 }

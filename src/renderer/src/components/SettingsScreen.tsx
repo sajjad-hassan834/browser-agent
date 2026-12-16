@@ -1,28 +1,181 @@
 import { useEffect, useState } from 'react'
-import type { AppInfo } from '@shared/types'
+import { AlertCircle, CheckCircle2, KeyRound, PlugZap, Trash2 } from 'lucide-react'
+import type { AppInfo, AppSettings } from '@shared/types'
 
 export function SettingsScreen(): React.JSX.Element {
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [infoError, setInfoError] = useState<string | null>(null)
+
+  const [settings, setSettings] = useState<AppSettings | null>(null)
+  const [baseUrl, setBaseUrl] = useState('')
+  const [modelName, setModelName] = useState('')
+  const [maxSteps, setMaxSteps] = useState('25')
+  const [maxMinutes, setMaxMinutes] = useState('5')
+  const [costCapUsd, setCostCapUsd] = useState('0.20')
+  const [inputPrice, setInputPrice] = useState('0.10')
+  const [outputPrice, setOutputPrice] = useState('0.50')
+
+  const [apiKeyInput, setApiKeyInput] = useState('')
+  const [savingSettings, setSavingSettings] = useState(false)
+  const [savingKey, setSavingKey] = useState(false)
+  const [testingConn, setTestingConn] = useState(false)
+
+  const [saveMessage, setSaveMessage] = useState<{ ok: boolean; text: string } | null>(null)
+  const [keyMessage, setKeyMessage] = useState<{ ok: boolean; text: string } | null>(null)
+  const [testMessage, setTestMessage] = useState<{ ok: boolean; text: string } | null>(null)
+
+  function applySettings(s: AppSettings): void {
+    setSettings(s)
+    setBaseUrl(s.providerBaseUrl)
+    setModelName(s.modelName)
+    setMaxSteps(String(s.maxSteps))
+    setMaxMinutes(String(s.maxMinutes))
+    setCostCapUsd(String(s.costCapUsd))
+    setInputPrice(String(s.inputPricePer1M))
+    setOutputPrice(String(s.outputPricePer1M))
+  }
 
   useEffect(() => {
     let active = true
     window.api
       .getAppInfo()
       .then((info) => {
-        if (active) {
-          setAppInfo(info)
-        }
+        if (active) setAppInfo(info)
       })
       .catch((err: unknown) => {
         if (active) {
-          setError(err instanceof Error ? err.message : 'Failed to load application info')
+          setInfoError(err instanceof Error ? err.message : 'Failed to load application info')
         }
       })
+
+    window.api.settings
+      .get()
+      .then((s) => {
+        if (active) applySettings(s)
+      })
+      .catch((err: unknown) => {
+        if (active) {
+          setSaveMessage({
+            ok: false,
+            text: err instanceof Error ? err.message : 'Failed to load settings.'
+          })
+        }
+      })
+
     return () => {
       active = false
     }
   }, [])
+
+  async function handleSaveSettings(e: React.FormEvent): Promise<void> {
+    e.preventDefault()
+    setSavingSettings(true)
+    setSaveMessage(null)
+
+    try {
+      if (apiKeyInput.trim()) {
+        const keyRes = await window.api.settings.setApiKey(apiKeyInput)
+        if (!keyRes.ok) {
+          setSaveMessage({ ok: false, text: keyRes.error })
+          return
+        }
+        setApiKeyInput('')
+        applySettings(keyRes.settings)
+      }
+
+      const res = await window.api.settings.update({
+        providerBaseUrl: baseUrl,
+        modelName,
+        maxSteps: Number(maxSteps),
+        maxMinutes: Number(maxMinutes),
+        costCapUsd: Number(costCapUsd),
+        inputPricePer1M: Number(inputPrice),
+        outputPricePer1M: Number(outputPrice)
+      })
+
+      if (!res.ok) {
+        setSaveMessage({ ok: false, text: res.error })
+      } else {
+        applySettings(res.settings)
+        setSaveMessage({ ok: true, text: 'Settings saved.' })
+      }
+    } catch (err) {
+      setSaveMessage({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Failed to save settings.'
+      })
+    } finally {
+      setSavingSettings(false)
+    }
+  }
+
+  async function handleSaveApiKey(): Promise<void> {
+    if (!apiKeyInput.trim()) {
+      setKeyMessage({ ok: false, text: 'Enter an API key first.' })
+      return
+    }
+    setSavingKey(true)
+    setKeyMessage(null)
+    setTestMessage(null)
+    try {
+      const res = await window.api.settings.setApiKey(apiKeyInput)
+      if (!res.ok) {
+        setKeyMessage({ ok: false, text: res.error })
+      } else {
+        applySettings(res.settings)
+        setApiKeyInput('')
+        setKeyMessage({
+          ok: true,
+          text: `API key saved securely (••••${res.settings.apiKeyLast4 ?? ''}).`
+        })
+      }
+    } catch (err) {
+      setKeyMessage({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Failed to save API key.'
+      })
+    } finally {
+      setSavingKey(false)
+    }
+  }
+
+  async function handleClearApiKey(): Promise<void> {
+    setSavingKey(true)
+    setKeyMessage(null)
+    setTestMessage(null)
+    try {
+      const res = await window.api.settings.clearApiKey()
+      if (!res.ok) {
+        setKeyMessage({ ok: false, text: res.error })
+      } else {
+        applySettings(res.settings)
+        setApiKeyInput('')
+        setKeyMessage({ ok: true, text: 'API key cleared.' })
+      }
+    } finally {
+      setSavingKey(false)
+    }
+  }
+
+  async function handleTestConnection(): Promise<void> {
+    setTestingConn(true)
+    setTestMessage(null)
+    try {
+      const res = await window.api.settings.testConnection()
+      if (!res.ok) {
+        setTestMessage({ ok: false, text: res.error })
+      } else {
+        setTestMessage({ ok: true, text: res.message })
+      }
+    } catch (err) {
+      setTestMessage({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Connection test failed.'
+      })
+    } finally {
+      setTestingConn(false)
+    }
+  }
 
   return (
     <div className="h-full overflow-y-auto p-8">
@@ -30,107 +183,247 @@ export function SettingsScreen(): React.JSX.Element {
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-slate-900">Settings</h1>
           <p className="mt-1 text-sm text-slate-500">
-            Configure model providers, execution limits, and inspect local environment details.
+            Configure your OpenAI-compatible model provider, execution limits, and inspect local
+            environment details.
           </p>
         </div>
 
-        <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-900">Model</h2>
-            <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500">
-              Available in a later step
-            </span>
-          </div>
-
-          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="model-provider" className="block text-xs font-medium text-slate-600">
-                Provider
-              </label>
-              <input
-                id="model-provider"
-                type="text"
-                disabled
-                value=""
-                placeholder="Not configured"
-                className="mt-1.5 w-full cursor-not-allowed rounded-lg border border-slate-200 bg-slate-100 px-3 py-2 text-sm text-slate-500"
-              />
+        <form onSubmit={(e) => void handleSaveSettings(e)} className="space-y-6">
+          <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-slate-900">Model</h2>
+              {settings?.hasApiKey && (
+                <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
+                  Key saved (••••{settings.apiKeyLast4})
+                </span>
+              )}
             </div>
 
-            <div>
-              <label htmlFor="model-name" className="block text-xs font-medium text-slate-600">
-                Model Name
-              </label>
-              <input
-                id="model-name"
-                type="text"
-                disabled
-                value=""
-                placeholder="Not configured"
-                className="mt-1.5 w-full cursor-not-allowed rounded-lg border border-slate-200 bg-slate-100 px-3 py-2 text-sm text-slate-500"
-              />
+            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="model-base-url" className="block text-xs font-medium text-slate-600">
+                  Provider Base URL
+                </label>
+                <input
+                  id="model-base-url"
+                  type="url"
+                  value={baseUrl}
+                  onChange={(e) => setBaseUrl(e.target.value)}
+                  placeholder="https://api.openai.com/v1"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="model-name" className="block text-xs font-medium text-slate-600">
+                  Model Name
+                </label>
+                <input
+                  id="model-name"
+                  type="text"
+                  value={modelName}
+                  onChange={(e) => setModelName(e.target.value)}
+                  placeholder="gpt-6-luna"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label htmlFor="model-api-key" className="block text-xs font-medium text-slate-600">
+                  API Key
+                </label>
+                <div className="mt-1.5 flex flex-wrap gap-2">
+                  <input
+                    id="model-api-key"
+                    type="password"
+                    value={apiKeyInput}
+                    onChange={(e) => setApiKeyInput(e.target.value)}
+                    placeholder={
+                      settings?.hasApiKey
+                        ? `••••${settings.apiKeyLast4 ?? ''} (enter new key to replace)`
+                        : 'sk-...'
+                    }
+                    className="min-w-56 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingKey}
+                    onClick={() => void handleSaveApiKey()}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    Save key
+                  </button>
+                  {settings?.hasApiKey && (
+                    <button
+                      type="button"
+                      disabled={savingKey}
+                      onClick={() => void handleClearApiKey()}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Clear key
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={testingConn || !settings?.hasApiKey}
+                    onClick={() => void handleTestConnection()}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <PlugZap className="h-3.5 w-3.5" />
+                    {testingConn ? 'Testing…' : 'Test connection'}
+                  </button>
+                </div>
+
+                {keyMessage && (
+                  <p
+                    className={`mt-2 flex items-center gap-1.5 text-xs ${
+                      keyMessage.ok ? 'text-emerald-700' : 'text-red-600'
+                    }`}
+                  >
+                    {keyMessage.ok ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    {keyMessage.text}
+                  </p>
+                )}
+
+                {testMessage && (
+                  <p
+                    className={`mt-2 flex items-center gap-1.5 text-xs ${
+                      testMessage.ok ? 'text-emerald-700' : 'text-red-600'
+                    }`}
+                  >
+                    {testMessage.ok ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    {testMessage.text}
+                  </p>
+                )}
+              </div>
+            </div>
+          </section>
+
+          <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
+            <h2 className="text-sm font-semibold text-slate-900">Limits &amp; Pricing</h2>
+
+            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div>
+                <label htmlFor="max-steps" className="block text-xs font-medium text-slate-600">
+                  Max Steps (1–100)
+                </label>
+                <input
+                  id="max-steps"
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={maxSteps}
+                  onChange={(e) => setMaxSteps(e.target.value)}
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="max-minutes" className="block text-xs font-medium text-slate-600">
+                  Max Minutes (1–30)
+                </label>
+                <input
+                  id="max-minutes"
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={maxMinutes}
+                  onChange={(e) => setMaxMinutes(e.target.value)}
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="cost-cap" className="block text-xs font-medium text-slate-600">
+                  Cost Cap USD (0.01–10)
+                </label>
+                <input
+                  id="cost-cap"
+                  type="number"
+                  step="0.01"
+                  min={0.01}
+                  max={10}
+                  value={costCapUsd}
+                  onChange={(e) => setCostCapUsd(e.target.value)}
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="input-price" className="block text-xs font-medium text-slate-600">
+                  Input Price ($ / 1M tokens)
+                </label>
+                <input
+                  id="input-price"
+                  type="number"
+                  step="0.01"
+                  min={0}
+                  value={inputPrice}
+                  onChange={(e) => setInputPrice(e.target.value)}
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="output-price" className="block text-xs font-medium text-slate-600">
+                  Output Price ($ / 1M tokens)
+                </label>
+                <input
+                  id="output-price"
+                  type="number"
+                  step="0.01"
+                  min={0}
+                  value={outputPrice}
+                  onChange={(e) => setOutputPrice(e.target.value)}
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
+                />
+              </div>
             </div>
 
-            <div className="sm:col-span-2">
-              <label htmlFor="model-api-key" className="block text-xs font-medium text-slate-600">
-                API Key
-              </label>
-              <input
-                id="model-api-key"
-                type="password"
-                disabled
-                value=""
-                placeholder="Available in a later step"
-                className="mt-1.5 w-full cursor-not-allowed rounded-lg border border-slate-200 bg-slate-100 px-3 py-2 text-sm text-slate-500"
-              />
-            </div>
-          </div>
-        </section>
+            <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4">
+              <div>
+                {saveMessage && (
+                  <p
+                    className={`flex items-center gap-1.5 text-xs ${
+                      saveMessage.ok ? 'text-emerald-700' : 'text-red-600'
+                    }`}
+                  >
+                    {saveMessage.ok ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    {saveMessage.text}
+                  </p>
+                )}
+              </div>
 
-        <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-900">Limits</h2>
-            <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500">
-              Available in a later step
-            </span>
-          </div>
-
-          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="max-steps" className="block text-xs font-medium text-slate-600">
-                Max Steps per Task
-              </label>
-              <input
-                id="max-steps"
-                type="number"
-                disabled
-                value=""
-                placeholder="25"
-                className="mt-1.5 w-full cursor-not-allowed rounded-lg border border-slate-200 bg-slate-100 px-3 py-2 text-sm text-slate-500"
-              />
+              <button
+                type="submit"
+                disabled={savingSettings}
+                className="cursor-pointer rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {savingSettings ? 'Saving…' : 'Save settings'}
+              </button>
             </div>
-
-            <div>
-              <label htmlFor="cost-cap" className="block text-xs font-medium text-slate-600">
-                Cost Cap (USD)
-              </label>
-              <input
-                id="cost-cap"
-                type="number"
-                disabled
-                value=""
-                placeholder="0.50"
-                className="mt-1.5 w-full cursor-not-allowed rounded-lg border border-slate-200 bg-slate-100 px-3 py-2 text-sm text-slate-500"
-              />
-            </div>
-          </div>
-        </section>
+          </section>
+        </form>
 
         <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
           <h2 className="text-sm font-semibold text-slate-900">About</h2>
 
-          {error ? (
-            <p className="mt-3 text-sm text-red-600">{error}</p>
+          {infoError ? (
+            <p className="mt-3 text-sm text-red-600">{infoError}</p>
           ) : appInfo === null ? (
             <p className="mt-3 text-sm text-slate-400">Loading environment info…</p>
           ) : (

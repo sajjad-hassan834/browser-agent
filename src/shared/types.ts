@@ -80,6 +80,101 @@ export type ScreenshotResult =
   | (ToolSuccessBase & { filePath: string; previewDataUrl: string })
   | ToolFailure
 
+export interface AppSettings {
+  providerBaseUrl: string
+  modelName: string
+  maxSteps: number
+  maxMinutes: number
+  costCapUsd: number
+  inputPricePer1M: number
+  outputPricePer1M: number
+  hasApiKey: boolean
+  apiKeyLast4: string | null
+}
+
+export interface SettingsUpdateInput {
+  providerBaseUrl: string
+  modelName: string
+  maxSteps: number
+  maxMinutes: number
+  costCapUsd: number
+  inputPricePer1M: number
+  outputPricePer1M: number
+}
+
+export type SettingsMutationResult =
+  | { ok: true; settings: AppSettings }
+  | { ok: false; error: string }
+
+export type TestConnectionResult =
+  | { ok: true; modelFound: boolean | null; message: string }
+  | { ok: false; error: string }
+
+export type TaskStatus = 'running' | 'completed' | 'needs_user' | 'stopped' | 'failed'
+
+export interface TaskStepRecord {
+  id: string
+  taskId: string
+  stepIndex: number
+  tool: string
+  detail: string
+  screenshotPath: string | null
+  createdAt: string
+}
+
+export interface TaskRecord {
+  id: string
+  profileId: string | null
+  profileName: string | null
+  goal: string
+  status: TaskStatus
+  result: string | null
+  costUsd: number
+  createdAt: string
+  finishedAt: string | null
+}
+
+export type TaskWithSteps = TaskRecord & { steps: TaskStepRecord[] }
+
+export type TaskEvent =
+  | {
+      type: 'started'
+      taskId: string
+      profileId: string
+      profileName: string
+      goal: string
+      createdAt: string
+    }
+  | {
+      type: 'step'
+      taskId: string
+      stepIndex: number
+      tool: string
+      detail: string
+      ok: boolean
+      durationMs: number
+      promptTokens: number
+      completionTokens: number
+      costUsd: number
+      costEstimated: boolean
+      screenshotPreviewDataUrl?: string
+      createdAt: string
+    }
+  | {
+      type: 'finished'
+      taskId: string
+      status: Exclude<TaskStatus, 'running'>
+      result: string
+      costUsd: number
+      costEstimated: boolean
+      promptTokens: number
+      completionTokens: number
+      durationMs: number
+      finishedAt: string
+    }
+
+export type RunTaskResult = { ok: true; taskId: string } | { ok: false; error: string }
+
 export interface BrowserAgentApi {
   getAppInfo: () => Promise<AppInfo>
   profiles: {
@@ -111,6 +206,22 @@ export interface BrowserAgentApi {
     wait: (profileId: string, seconds: number) => Promise<NavigationToolResult>
     extractText: (profileId: string, maxChars?: number) => Promise<ExtractTextResult>
     screenshot: (profileId: string) => Promise<ScreenshotResult>
+  }
+  settings: {
+    get: () => Promise<AppSettings>
+    update: (input: SettingsUpdateInput) => Promise<SettingsMutationResult>
+    setApiKey: (apiKey: string) => Promise<SettingsMutationResult>
+    clearApiKey: () => Promise<SettingsMutationResult>
+    testConnection: () => Promise<TestConnectionResult>
+  }
+  agent: {
+    runTask: (profileId: string, goal: string) => Promise<RunTaskResult>
+    stopTask: (taskId: string) => Promise<ActionResult>
+    onTaskEvent: (callback: (event: TaskEvent) => void) => () => void
+  }
+  tasks: {
+    list: () => Promise<TaskRecord[]>
+    get: (taskId: string) => Promise<TaskWithSteps | null>
   }
 }
 

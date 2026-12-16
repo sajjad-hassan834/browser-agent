@@ -2,7 +2,7 @@
 
 A personal Windows desktop application that opens separate persistent Chrome profiles and performs browser automation tasks from natural-language commands.
 
-> **Current status:** Step 3 — page snapshot engine, typed browser tools, and manual browser test panel.
+> **Current status:** Step 4 — model settings with encrypted API key storage, OpenAI-compatible agent loop, live step timeline, and task history.
 
 ## Stack
 
@@ -35,48 +35,47 @@ npm run dev
 ## How Profiles Work
 
 1. Go to **Profiles** and click **New profile** to create an isolated profile (name + optional account label).
-2. Click **Open** to launch a dedicated Google Chrome window for that profile.
-3. **Manual first-login flow:** Sign in to your accounts (Gmail, GitHub, portals, etc.) directly inside that Chrome window, then close it. Cookies, local storage, and logins are saved in that profile's directory so future sessions stay logged in.
+2. Click **Open** to launch a dedicated Google Chrome window for that profile (or let **Run** auto-open it).
+3. **Manual first-login flow:** Sign in to your accounts directly inside that Chrome window, then close it. Cookies, local storage, and logins are saved in that profile's directory so future sessions stay logged in.
 4. Deleting a profile closes its Chrome window (if open) and permanently removes its folder and saved logins.
+
+## Model Settings & API Key Security (Step 4)
+
+- **Settings** (stored in SQLite `settings`):
+  - Provider base URL (default `https://api.openai.com/v1`)
+  - Model name (default `gpt-6-luna`)
+  - Limits: max steps (default `25`, clamped `1–100`), max minutes (default `5`, clamped `1–30`), per-task cost cap USD (default `0.20`, clamped `0.01–10`)
+  - Pricing: input price per 1M tokens (default `$0.10`), output price per 1M tokens (default `$0.50`)
+- **API Key Storage:** Encrypted in the main process using Electron `safeStorage.encryptString` and stored as base64 in SQLite `settings`. If `safeStorage` is unavailable, saving is refused. The renderer never receives the full key (only `hasApiKey` and `apiKeyLast4`).
+
+## Agent Loop, Cost & Stop Conditions
+
+- **Cost calculation:** Accumulated per model call as `(prompt_tokens / 1,000,000) * inputPricePer1M + (completion_tokens / 1,000,000) * outputPricePer1M`. If the provider omits `usage`, tokens are estimated from character counts and flagged as estimated.
+- **Stop conditions:**
+  - `finish(result)` called → `completed`
+  - `ask_user(question)` called → `needs_user` (displays `"Waiting for you: …"`; used for CAPTCHA, OTP, login walls, or payments)
+  - User clicks **Stop** → `stopped` (aborts in-flight model call without closing Chrome)
+  - Reaches `maxSteps`, `maxMinutes`, `costCapUsd`, or 3 consecutive identical tool failures → `failed`
 
 ## Page Snapshot & Browser Tools (Step 3)
 
-### Snapshot Format
-`snapshot(profileId)` returns:
-- `url`, `title`
-- `headings`: up to 15 visible `h1`–`h3` headings
-- `elements`: up to 120 visible interactive elements (in-viewport first) tagged with `data-ba-ref` (`e1`, `e2`, …), `{ ref, role, tag, type?, name, placeholder?, value?, checked?, disabled?, inViewport }`. Password values are never read or exposed.
-- `textSummary`: up to 4,000 characters of visible page text
-- `snapshotChars`: character count of the snapshot payload
-
-**Ref invalidation rule:** Refs are only valid for the latest snapshot of that profile. Any new snapshot, page navigation, or profile close invalidates old refs; using a stale ref returns `"Element ref is stale — take a new snapshot."`.
-
-### URL Restrictions
-`goto(profileId, url)` only permits `http://`, `https://`, and `about:blank` (bare domains like `example.com` are automatically prefixed with `https://`). Protocols such as `file://`, `chrome://`, `javascript:`, and `data:` are blocked.
-
-### Available Tools
-`snapshot`, `goto`, `click`, `type`, `select`, `pressKey`, `scroll`, `wait`, `extractText`, `screenshot`
-
-### Manual Browser Test Panel
-On the **New Task** screen, expand **Manual browser test** below the command box to open the selected profile, navigate to URLs, capture snapshots, click or type into `e1…` refs, extract text, scroll, press Enter, and capture JPEG screenshots.
+- `snapshot(profileId)` tags up to 120 visible interactive elements with `data-ba-ref` (`e1`, `e2`, …), masks password values, and caps `textSummary` at 4,000 chars (2,000 chars in model prompts).
+- Refs are invalidated on any new snapshot, navigation, or profile close.
+- `goto` permits only `http://`, `https://`, and `about:blank`.
 
 ## Folder Structure
 
-- `src/main/` — Electron main process (window creation, IPC handlers, SQLite, profiles, `BrowserManager`, `snapshot`, `browserTools`, app paths)
-- `src/preload/` — Preload script exposing a typed `window.api` via `contextBridge`
+- `src/main/` — Electron main process (`index.ts`, `ipc.ts`, `db.ts`, `paths.ts`, `profiles.ts`, `browserManager.ts`, `snapshot.ts`, `browserTools.ts`, `settings.ts`, `tasks.ts`, `modelClient.ts`, `agentLoop.ts`)
+- `src/preload/` — Preload script exposing typed `window.api` via `contextBridge`
 - `src/renderer/` — React UI
 - `src/shared/` — Shared TypeScript types and IPC channel constants
 
 ## Local Data
 
-On startup, the main process creates the following under Electron's `userData` directory (e.g. `%APPDATA%\browser-agent` on Windows):
+Under Electron's `userData` directory (e.g. `%APPDATA%\browser-agent` on Windows):
 
 - `app.db` — SQLite database (`profiles`, `tasks`, `task_steps`, `settings`)
 - `profiles/<id>/` — Persistent Chrome user-data directory for each profile
 - `downloads/<id>/` — Per-profile downloads directory
 - `screenshots/<id>/` — Captured JPEG screenshots
 - `logs/` — Application and task logs
-
-## Planned Next Steps
-
-- **Step 4:** Agent loop + model

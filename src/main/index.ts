@@ -6,6 +6,7 @@ import { ensureAppPaths } from './paths'
 import { initDatabase, closeDatabase } from './db'
 import { BrowserManager } from './browserManager'
 import { BrowserTools } from './browserTools'
+import { AgentLoop } from './agentLoop'
 import { registerIpcHandlers } from './ipc'
 
 let browserManager: BrowserManager | null = null
@@ -56,7 +57,8 @@ app.whenReady().then(() => {
   const db = initDatabase(paths.dbPath)
   browserManager = new BrowserManager(db, paths)
   const browserTools = new BrowserTools(browserManager, paths)
-  registerIpcHandlers(db, paths, browserManager, browserTools)
+  const agentLoop = new AgentLoop(db, browserManager, browserTools)
+  registerIpcHandlers(db, paths, browserManager, browserTools, agentLoop)
 
   createWindow()
 
