@@ -10,18 +10,34 @@ import { AgentLoop } from './agentLoop'
 import { registerIpcHandlers } from './ipc'
 
 let browserManager: BrowserManager | null = null
+let mainWindow: BrowserWindow | null = null
 let isQuitting = false
 
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+
+if (!gotSingleInstanceLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) {
+        mainWindow.restore()
+      }
+      mainWindow.focus()
+    }
+  })
+}
+
 function createWindow(): void {
-  const mainWindow = new BrowserWindow({
+  mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
     minWidth: 960,
     minHeight: 640,
     title: 'Browser Agent',
+    icon,
     show: false,
     autoHideMenuBar: true,
-    ...(process.platform === 'linux' ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -31,7 +47,11 @@ function createWindow(): void {
   })
 
   mainWindow.on('ready-to-show', () => {
-    mainWindow.show()
+    mainWindow?.show()
+  })
+
+  mainWindow.on('closed', () => {
+    mainWindow = null
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
@@ -46,51 +66,53 @@ function createWindow(): void {
   }
 }
 
-app.whenReady().then(() => {
-  electronApp.setAppUserModelId('com.browseragent.app')
+if (gotSingleInstanceLock) {
+  app.whenReady().then(() => {
+    electronApp.setAppUserModelId('com.kodralabs.browseragent')
 
-  app.on('browser-window-created', (_, window) => {
-    optimizer.watchWindowShortcuts(window)
+    app.on('browser-window-created', (_, window) => {
+      optimizer.watchWindowShortcuts(window)
+    })
+
+    const paths = ensureAppPaths()
+    const db = initDatabase(paths.dbPath)
+    browserManager = new BrowserManager(db, paths)
+    const browserTools = new BrowserTools(db, browserManager, paths)
+    const agentLoop = new AgentLoop(db, browserManager, browserTools)
+    registerIpcHandlers(db, paths, browserManager, browserTools, agentLoop)
+
+    createWindow()
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createWindow()
+      }
+    })
   })
 
-  const paths = ensureAppPaths()
-  const db = initDatabase(paths.dbPath)
-  browserManager = new BrowserManager(db, paths)
-  const browserTools = new BrowserTools(db, browserManager, paths)
-  const agentLoop = new AgentLoop(db, browserManager, browserTools)
-  registerIpcHandlers(db, paths, browserManager, browserTools, agentLoop)
+  app.on('before-quit', (event) => {
+    if (isQuitting || !browserManager?.hasOpenProfiles()) {
+      return
+    }
+    event.preventDefault()
+    isQuitting = true
+    browserManager
+      .closeAll()
+      .catch((err) => {
+        console.error('[browser] Error closing profiles on quit:', err)
+      })
+      .finally(() => {
+        app.quit()
+      })
+  })
 
-  createWindow()
+  app.on('will-quit', () => {
+    closeDatabase()
+  })
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow()
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') {
+      app.quit()
     }
   })
-})
-
-app.on('before-quit', (event) => {
-  if (isQuitting || !browserManager?.hasOpenProfiles()) {
-    return
-  }
-  event.preventDefault()
-  isQuitting = true
-  browserManager
-    .closeAll()
-    .catch((err) => {
-      console.error('[browser] Error closing profiles on quit:', err)
-    })
-    .finally(() => {
-      app.quit()
-    })
-})
-
-app.on('will-quit', () => {
-  closeDatabase()
-})
-
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit()
-  }
-})
+}

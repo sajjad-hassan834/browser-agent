@@ -1,5 +1,7 @@
 export const IPC_CHANNELS = {
   APP_GET_INFO: 'app:getInfo',
+  APP_GET_SETUP_STATUS: 'app:getSetupStatus',
+  APP_COMPLETE_SETUP: 'app:completeSetup',
   PROFILES_LIST: 'profiles:list',
   PROFILES_CREATE: 'profiles:create',
   PROFILES_UPDATE: 'profiles:update',

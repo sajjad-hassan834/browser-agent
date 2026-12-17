@@ -198,23 +198,6 @@ export function ManualBrowserTestPanel({
               onClick={() =>
                 profile &&
                 void runTool(
-                  'extractTable',
-                  () => window.api.browser.extractTable(profile.id),
-                  (res) => setTableResult(res)
-                )
-              }
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Table2 className="h-3.5 w-3.5" />
-              Extract table
-            </button>
-
-            <button
-              type="button"
-              disabled={busy || !profile}
-              onClick={() =>
-                profile &&
-                void runTool(
                   'snapshot',
                   () => window.api.browser.snapshot(profile.id),
                   (res) => setSnapshot(res.snapshot)
@@ -224,23 +207,6 @@ export function ManualBrowserTestPanel({
             >
               <ScanSearch className="h-3.5 w-3.5" />
               Snapshot
-            </button>
-
-            <button
-              type="button"
-              disabled={busy || !profile}
-              onClick={() =>
-                profile &&
-                void runTool(
-                  'extractTable',
-                  () => window.api.browser.extractTable(profile.id),
-                  (res) => setTableResult(res)
-                )
-              }
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Table2 className="h-3.5 w-3.5" />
-              Extract table
             </button>
 
             <button
@@ -300,46 +266,12 @@ export function ManualBrowserTestPanel({
               disabled={busy || !profile}
               onClick={() =>
                 profile &&
-                void runTool(
-                  'extractTable',
-                  () => window.api.browser.extractTable(profile.id),
-                  (res) => setTableResult(res)
-                )
-              }
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Table2 className="h-3.5 w-3.5" />
-              Extract table
-            </button>
-
-            <button
-              type="button"
-              disabled={busy || !profile}
-              onClick={() =>
-                profile &&
                 void runTool('scroll up', () => window.api.browser.scroll(profile.id, 'up', 'page'))
               }
               className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <ArrowUp className="h-3.5 w-3.5" />
               Scroll up
-            </button>
-
-            <button
-              type="button"
-              disabled={busy || !profile}
-              onClick={() =>
-                profile &&
-                void runTool(
-                  'extractTable',
-                  () => window.api.browser.extractTable(profile.id),
-                  (res) => setTableResult(res)
-                )
-              }
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Table2 className="h-3.5 w-3.5" />
-              Extract table
             </button>
 
             <button
@@ -355,23 +287,6 @@ export function ManualBrowserTestPanel({
             >
               <ArrowDown className="h-3.5 w-3.5" />
               Scroll down
-            </button>
-
-            <button
-              type="button"
-              disabled={busy || !profile}
-              onClick={() =>
-                profile &&
-                void runTool(
-                  'extractTable',
-                  () => window.api.browser.extractTable(profile.id),
-                  (res) => setTableResult(res)
-                )
-              }
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Table2 className="h-3.5 w-3.5" />
-              Extract table
             </button>
 
             <button

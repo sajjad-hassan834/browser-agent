@@ -10,6 +10,8 @@ import type {
 
 const api: BrowserAgentApi = {
   getAppInfo: () => ipcRenderer.invoke(IPC_CHANNELS.APP_GET_INFO),
+  getSetupStatus: () => ipcRenderer.invoke(IPC_CHANNELS.APP_GET_SETUP_STATUS),
+  completeSetup: () => ipcRenderer.invoke(IPC_CHANNELS.APP_COMPLETE_SETUP),
   profiles: {
     list: () => ipcRenderer.invoke(IPC_CHANNELS.PROFILES_LIST),
     create: (name: string, accountLabel?: string) =>

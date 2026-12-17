@@ -6,6 +6,12 @@ export interface AppInfo {
   dataDir: string
 }
 
+export interface SetupStatus {
+  needsWizard: boolean
+  chromeInstalled: boolean
+  chromePath: string | null
+}
+
 export type ProfileStatus = 'closed' | 'opening' | 'open' | 'closing' | 'error'
 
 export interface Profile {
@@ -299,6 +305,8 @@ export type RunTaskResult = { ok: true; taskId: string } | { ok: false; error: s
 
 export interface BrowserAgentApi {
   getAppInfo: () => Promise<AppInfo>
+  getSetupStatus: () => Promise<SetupStatus>
+  completeSetup: () => Promise<ActionResult>
   profiles: {
     list: () => Promise<Profile[]>
     create: (name: string, accountLabel?: string) => Promise<ProfileMutationResult>
@@ -371,4 +379,4 @@ export interface BrowserAgentApi {
 
 export type CostMode = 'economy' | 'balanced' | 'best'
 
-export type NavScreen = 'new-task' | 'profiles' | 'history' | 'settings'
+export type NavScreen = 'new-task' | 'profiles' | 'history' | 'settings' | 'help'

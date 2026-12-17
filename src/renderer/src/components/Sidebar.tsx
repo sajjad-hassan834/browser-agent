@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react'
-import { PlusCircle, Users, History, Settings, Globe } from 'lucide-react'
+import { PlusCircle, Users, History, Settings, Globe, HelpCircle } from 'lucide-react'
 import type { NavScreen } from '@shared/types'
 
 interface SidebarProps {
@@ -17,7 +17,8 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'new-task', label: 'New Task', icon: PlusCircle },
   { id: 'profiles', label: 'Profiles', icon: Users },
   { id: 'history', label: 'History', icon: History },
-  { id: 'settings', label: 'Settings', icon: Settings }
+  { id: 'settings', label: 'Settings', icon: Settings },
+  { id: 'help', label: 'Quick Start', icon: HelpCircle }
 ]
 
 export function Sidebar({ activeScreen, onSelectScreen }: SidebarProps): React.JSX.Element {
@@ -56,7 +57,7 @@ export function Sidebar({ activeScreen, onSelectScreen }: SidebarProps): React.J
       </nav>
 
       <div className="border-t border-slate-800/80 px-5 py-3.5 text-xs text-slate-500">
-        Step 6 · Files &amp; Data
+        Browser Agent v0.1.0
       </div>
     </aside>
   )

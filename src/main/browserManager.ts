@@ -35,6 +35,23 @@ export interface CompletedDownloadEvent {
   error?: string
 }
 
+export function detectChromeInstallation(): { installed: boolean; path: string | null } {
+  const candidates = [
+    process.env.PROGRAMFILES && resolve(process.env.PROGRAMFILES, 'Google/Chrome/Application/chrome.exe'),
+    process.env['PROGRAMFILES(X86)'] &&
+      resolve(process.env['PROGRAMFILES(X86)'], 'Google/Chrome/Application/chrome.exe'),
+    process.env.LOCALAPPDATA &&
+      resolve(process.env.LOCALAPPDATA, 'Google/Chrome/Application/chrome.exe')
+  ].filter((p): p is string => Boolean(p))
+
+  for (const p of candidates) {
+    if (existsSync(p)) {
+      return { installed: true, path: p }
+    }
+  }
+  return { installed: false, path: null }
+}
+
 function formatLaunchError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err)
   const lower = msg.toLowerCase()

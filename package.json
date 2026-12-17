@@ -1,9 +1,9 @@
 {
   "name": "browser-agent",
-  "version": "1.0.0",
-  "description": "An Electron application with React and TypeScript",
+  "version": "0.1.0",
+  "description": "Personal browser agent — separate Chrome profiles, natural-language tasks, human approval for sensitive actions.",
   "main": "./out/main/index.js",
-  "author": "example.com",
+  "author": "Kodra Labs",
   "homepage": "https://electron-vite.org",
   "scripts": {
     "format": "prettier --write .",
@@ -17,6 +17,9 @@
     "build": "npm run typecheck && electron-vite build",
     "postinstall": "install-electron",
     "rebuild:native": "electron-rebuild -f -w better-sqlite3",
+    "package": "npm run build && electron-builder --win nsis portable",
+    "package:installer": "npm run build && electron-builder --win nsis",
+    "package:portable": "npm run build && electron-builder --win portable",
     "build:unpack": "npm run build && electron-builder --dir",
     "build:win": "npm run build && electron-builder --win",
     "build:mac": "electron-vite build && electron-builder --mac",

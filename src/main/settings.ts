@@ -34,6 +34,7 @@ const KEY_APPROVE_DELETE = 'approveDelete'
 const KEY_APPROVE_PAYMENT = 'approvePayment'
 const KEY_APPROVE_UPLOAD = 'approveUpload'
 const KEY_ENABLE_NOTIFICATIONS = 'enableNotifications'
+const KEY_SETUP_COMPLETE = 'setupComplete'
 const KEY_API_KEY_ENC = 'apiKeyEncrypted'
 const KEY_API_KEY_LAST4 = 'apiKeyLast4'
 
@@ -208,6 +209,28 @@ export function clearApiKey(db: Database.Database): SettingsMutationResult {
   tx()
 
   return { ok: true, settings: getSettings(db) }
+}
+
+export function isSetupNeeded(db: Database.Database): boolean {
+  const row = db
+    .prepare('SELECT value FROM settings WHERE key = ?')
+    .get(KEY_SETUP_COMPLETE) as { value: string } | undefined
+  if (row?.value === 'true') {
+    return false
+  }
+  const hasKey = Boolean(
+    db.prepare('SELECT value FROM settings WHERE key = ?').get(KEY_API_KEY_ENC)
+  )
+  const profileCount = (
+    db.prepare('SELECT COUNT(*) AS cnt FROM profiles').get() as { cnt: number }
+  ).cnt
+  return !(hasKey && profileCount > 0)
+}
+
+export function markSetupComplete(db: Database.Database): void {
+  db.prepare(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+  ).run(KEY_SETUP_COMPLETE, 'true')
 }
 
 /**

@@ -2,7 +2,7 @@
 
 A personal Windows desktop application that opens separate persistent Chrome profiles and performs browser automation tasks from natural-language commands.
 
-> **Current status:** Step 6 — files and data: download handling, task attachments & uploads, extract-table-to-CSV, per-profile domain allowlist, usage summary, and task retry.
+> **Current status:** Step 7 — Windows packaging (NSIS installer + portable build), first-run setup wizard, and client quick-start guide (`QUICKSTART.md`).
 
 ## Stack
 
@@ -31,6 +31,16 @@ npm run dev
 - `npm run build` — Typecheck and build production bundles to `out/`
 - `npm run preview` — Preview the built Electron app
 - `npm run rebuild:native` — Optional native rebuild of `better-sqlite3` via `@electron/rebuild`
+- `npm run package` — Build and package Windows NSIS installer + portable `.exe` to `dist/`
+- `npm run package:installer` — Build and package NSIS installer only
+- `npm run package:portable` — Build and package portable `.exe` only
+
+## Packaging, Updates & SmartScreen (Step 7)
+
+- **Targets:** Windows NSIS per-user installer (`Browser-Agent-0.1.0-Setup.exe`, no admin required) and portable executable (`Browser-Agent-0.1.0-Portable.exe`) in `dist/`.
+- **SmartScreen:** Builds are currently unsigned (no code-signing certificate configured). Windows SmartScreen may show a warning on first run (*"More info → Run anyway"*).
+- **Updates:** Updates are manual installs for now (no auto-update server). User data in `%APPDATA%\browser-agent` survives uninstalls, reinstalls, and upgrades.
+- **Client Guide:** See [QUICKSTART.md](QUICKSTART.md) (and the in-app **Quick Start** screen).
 
 ## Files, Data & Domain Controls (Step 6)
 

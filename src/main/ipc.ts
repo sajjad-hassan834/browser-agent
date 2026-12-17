@@ -13,13 +13,14 @@ import type {
   RunTaskResult,
   SettingsMutationResult,
   SettingsUpdateInput,
+  SetupStatus,
   TaskRecord,
   TaskWithSteps,
   TestConnectionResult,
   UsageSummary
 } from '../shared/types'
 import type { AgentLoop } from './agentLoop'
-import type { BrowserManager } from './browserManager'
+import { detectChromeInstallation, type BrowserManager } from './browserManager'
 import type { BrowserTools } from './browserTools'
 import {
   listDownloads,
@@ -32,6 +33,8 @@ import { createProfile, setProfileAllowlist, updateProfile } from './profiles'
 import {
   clearApiKey,
   getSettings,
+  isSetupNeeded,
+  markSetupComplete,
   setApiKey,
   testModelConnection,
   updateSettings
@@ -56,6 +59,20 @@ export function registerIpcHandlers(
       dbPath: paths.dbPath,
       dataDir: paths.dataDir
     }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.APP_GET_SETUP_STATUS, (): SetupStatus => {
+    const chrome = detectChromeInstallation()
+    return {
+      needsWizard: isSetupNeeded(db),
+      chromeInstalled: chrome.installed,
+      chromePath: chrome.path
+    }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.APP_COMPLETE_SETUP, (): ActionResult => {
+    markSetupComplete(db)
+    return { ok: true }
   })
 
   // Profiles
