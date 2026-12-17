@@ -57,12 +57,13 @@ Rules:
 2. Element refs (e1, e2, ...) are only valid from the latest snapshot.
 3. After navigation or action tools (goto, click, type, select, press_key, scroll), you automatically receive a fresh compact snapshot.
 4. Never invent or guess page content. Call finish(result) only with evidence you actually observed.
-5. If you hit CAPTCHA, OTP, 2FA, login wall, or payment step, call ask_user(question, options) and tell the user to complete it directly in Chrome, then click Resume.
-6. NEVER ask the user to type passwords or OTP codes in the answer box — always tell them to enter them directly in Chrome.
-7. Before creating accounts, submitting forms, or taking irreversible actions, call ask_user with 2-4 options instead of guessing.
-8. If a site blocks automated sign-in (e.g. "This browser or app may not be secure"), stop retrying login and tell the user to use "Log in manually" on the profile.
-9. If the user attached files, reference them by attachmentIndex in upload_file; never invent paths.
-10. Be economical with steps.`
+5. "my X" (my channel, my inbox, my orders, my analytics, etc.) means the account in THIS profile. Check signed-in state first before searching the public web.
+6. If the page is signed out (Auth: SIGNED_OUT or Sign in button/login wall) and the task needs the user's account, call ask_user with options ["I'll sign in now", "Cancel"] telling the user to sign in once in this browser. NEVER ask for a channel URL, handle, or account name as a substitute for signing in.
+7. NEVER ask the user to type passwords or OTP codes in the answer box — always tell them to enter them directly in Chrome.
+8. Before creating accounts, submitting forms, or taking irreversible actions, call ask_user with 2-4 options instead of guessing.
+9. If a site blocks automated sign-in (e.g. "This browser or app may not be secure"), stop retrying login and tell the user to use "Log in manually" on the profile.
+10. If the user attached files, reference them by attachmentIndex in upload_file; never invent paths.
+11. Be economical with steps.`
 
 const AGENT_TOOLS: ToolDefinition[] = [
   {
@@ -292,6 +293,9 @@ function formatElementLine(el: SnapshotElement): string {
 
 function formatCompactSnapshot(snap: PageSnapshot, maxChars = 6000): string {
   const lines = [`URL: ${snap.url}`, `Title: ${snap.title}`]
+  if (snap.authSignal?.signedOut) {
+    lines.push(`Auth: SIGNED_OUT (${snap.authSignal.reason ?? 'Sign in required'})`)
+  }
   if (snap.headings.length > 0) {
     lines.push(`Headings: ${snap.headings.join(' | ')}`)
   }
@@ -855,6 +859,53 @@ export class AgentLoop {
     let consecutiveFailures = 0
     let totalConsecutiveErrors = 0
     let escalated = false
+    const goalNeedsAccount =
+      /\b(my\s+(?:youtube|channel|account|inbox|gmail|email|orders|cart|analytics|profile|drive|calendar|subscriptions|playlist|history)|analytics|dashboard|subscriptions)\b/i.test(
+        goal
+      )
+    const promptedSignedOutHosts = new Set<string>()
+    const askedQuestionThemes: string[] = []
+
+    const normalizeQuestionTheme = (q: string): string =>
+      q
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 80)
+
+    const isRepeatedAskTheme = (q: string): boolean => {
+      const norm = normalizeQuestionTheme(q)
+      if (!norm) return false
+      const words = new Set(norm.split(' ').filter((w) => w.length > 2))
+      return askedQuestionThemes.some((prev) => {
+        if (prev === norm) return true
+        const prevWords = prev.split(' ').filter((w) => w.length > 2)
+        if (words.size === 0 || prevWords.length === 0) return false
+        const overlap = prevWords.filter((w) => words.has(w)).length
+        return overlap / Math.max(words.size, prevWords.length) >= 0.75
+      })
+    }
+
+    const handleSignedOutGuard = async (
+      authSignal?: { signedOut: boolean; reason?: string },
+      url?: string
+    ): Promise<{ prompted: boolean; cancelled: boolean }> => {
+      if (!goalNeedsAccount || !authSignal?.signedOut || !url || url === 'about:blank') {
+        return { prompted: false, cancelled: false }
+      }
+      const host = safeHostname(url)
+      if (promptedSignedOutHosts.has(host)) {
+        return { prompted: false, cancelled: false }
+      }
+      promptedSignedOutHosts.add(host)
+      const q = `This agent copy is signed out of ${host}. Click Bring Chrome to front / Log in manually, sign in once in this copy, then Resume.`
+      const ans = await promptUser(q, ["I'll sign in now", 'Cancel'], true)
+      if (ans.stopped || ans.answer === 'Cancel') {
+        return { prompted: true, cancelled: true }
+      }
+      return { prompted: true, cancelled: false }
+    }
     let lastActionSig = ''
     let repeatActionCount = 0
 
@@ -1042,7 +1093,23 @@ export class AgentLoop {
       lastSnapshotChars = initialSnapRes.snapshot.snapshotChars
       lastElementsMap = new Map(initialSnapRes.snapshot.elements.map((el) => [el.ref, el]))
 
-      const extraSections: string[] = []
+      const activeProfileRow = getProfileRow(this.db, profileId)
+      const profileSourceDesc =
+        activeProfileRow?.source_type === 'clone'
+          ? `clone of ${activeProfileRow.chrome_profile_dir ?? 'Chrome'}${
+              activeProfileRow.cloned_at ? ` (cloned ${activeProfileRow.cloned_at})` : ''
+            }`
+          : activeProfileRow?.source_type === 'chrome'
+            ? `live Chrome profile (${activeProfileRow.chrome_profile_dir ?? 'Chrome'})`
+            : 'app profile'
+
+      const extraSections: string[] = [
+        `Profile Source: ${profileSourceDesc}`,
+        ...(activeProfileRow?.account_label
+          ? [`Profile Account: ${activeProfileRow.account_label}`]
+          : []),
+        'Instruction: "my X" refers to the account in THIS profile; check signed-in state first before searching the public web.'
+      ]
       if (allowedDomains.length > 0) {
         extraSections.push(`Allowed Domains: ${allowedDomains.join(', ')}`)
       }
@@ -1119,6 +1186,22 @@ export class AgentLoop {
             title: currentTitle,
             createdAt: planNow
           })
+        }
+      }
+
+      const guardInit = await handleSignedOutGuard(initialSnapRes.snapshot.authSignal, currentUrl)
+      if (guardInit.cancelled) {
+        finalize('stopped', 'Task cancelled by user.')
+        return
+      }
+      if (guardInit.prompted) {
+        const refreshed = await this.browserTools.snapshot(profileId)
+        if (refreshed.ok) {
+          initialSnapRes.snapshot = refreshed.snapshot
+          currentUrl = refreshed.snapshot.url
+          currentTitle = refreshed.snapshot.title
+          lastSnapshotChars = refreshed.snapshot.snapshotChars
+          lastElementsMap = new Map(refreshed.snapshot.elements.map((el) => [el.ref, el]))
         }
       }
 
@@ -1295,7 +1378,14 @@ export class AgentLoop {
 
           if (!question) {
             parseError = 'ask_user requires a non-empty "question" string.'
+          } else if (isRepeatedAskTheme(question)) {
+            finalize(
+              'failed',
+              'Stopped: the agent asked the same question twice without making progress. Use Log in manually or clarify your task.'
+            )
+            return
           } else {
+            askedQuestionThemes.push(normalizeQuestionTheme(question))
             stepIndex += 1
             const now = new Date().toISOString()
             insertTaskStepRow(this.db, {
@@ -1506,6 +1596,7 @@ export class AgentLoop {
         let toolOk = false
         let toolResultPayload: Record<string, unknown> = {}
         let detail = toolName
+        let execAuthSignal: { signedOut: boolean; reason?: string } | undefined
 
         if (parseError) {
           toolOk = false
@@ -1523,6 +1614,8 @@ export class AgentLoop {
           )
           toolOk = exec.ok
           toolResultPayload = exec.payload
+          detail = exec.detail
+          execAuthSignal = exec.authSignal
           detail = exec.detail
 
           // Fail cleanly if user closed Chrome / the agent tab mid-task
@@ -1547,6 +1640,28 @@ export class AgentLoop {
           }
           if (typeof exec.snapshotChars === 'number') {
             lastSnapshotChars = exec.snapshotChars
+          }
+        }
+
+        // Deterministic signed-out guard for account-dependent tasks
+        const guardTool = await handleSignedOutGuard(
+          execAuthSignal,
+          typeof toolResultPayload.url === 'string' ? toolResultPayload.url : currentUrl
+        )
+        if (guardTool.cancelled) {
+          finalize('stopped', 'Task cancelled by user.')
+          return
+        }
+        if (guardTool.prompted) {
+          const postSignInSnap = await this.browserTools.snapshot(profileId)
+          if (postSignInSnap.ok) {
+            currentUrl = postSignInSnap.snapshot.url
+            currentTitle = postSignInSnap.snapshot.title
+            lastSnapshotChars = postSignInSnap.snapshot.snapshotChars
+            lastElementsMap = new Map(postSignInSnap.snapshot.elements.map((el) => [el.ref, el]))
+            toolResultPayload.url = currentUrl
+            toolResultPayload.title = currentTitle
+            toolResultPayload.snapshot = formatCompactSnapshot(postSignInSnap.snapshot, snapshotCap)
           }
         }
 
@@ -1818,6 +1933,7 @@ export class AgentLoop {
     ok: boolean
     detail: string
     payload: Record<string, unknown>
+    authSignal?: { signedOut: boolean; reason?: string }
     newElementsMap?: Map<string, SnapshotElement>
     snapshotChars?: number
   }> {
@@ -1852,6 +1968,7 @@ export class AgentLoop {
                 snapshot: formatCompactSnapshot(snap.snapshot, snapshotCap)
               }
             : { ok: true, url: res.url, title: res.title },
+          authSignal: snap.ok ? snap.snapshot.authSignal : undefined,
           newElementsMap: snap.ok
             ? new Map(snap.snapshot.elements.map((el) => [el.ref, el]))
             : undefined,

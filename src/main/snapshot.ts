@@ -28,6 +28,40 @@ export function resolveSnapshotRef(profileId: string, page: Page, ref: string): 
  * Uses `data-ba-ref` attribute injection because playwright-core 1.66.0 `ariaSnapshot({ ref: true })`
  * does not emit `[ref=...]` identifiers and exposes password input values.
  */
+function detectAuthSignal(
+  url: string,
+  title: string,
+  elements: SnapshotElement[],
+  textSummary: string
+): { signedOut: boolean; reason?: string } {
+  const lowerUrl = url.toLowerCase()
+  if (
+    lowerUrl.includes('accounts.google.com') ||
+    /\/(signin|login|auth|servicelogin)\b/i.test(lowerUrl)
+  ) {
+    return { signedOut: true, reason: 'Login page URL' }
+  }
+  if (/\b(sign in|log in)\b/i.test(title)) {
+    return { signedOut: true, reason: 'Sign-in page title' }
+  }
+  if (elements.some((el) => el.type === 'password')) {
+    return { signedOut: true, reason: 'Password field visible' }
+  }
+  if (
+    elements.some(
+      (el) =>
+        (el.role === 'button' || el.role === 'link') &&
+        /^(sign in|log in|login|sign in to .+)$/i.test(el.name.trim())
+    )
+  ) {
+    return { signedOut: true, reason: 'Sign in button/link visible' }
+  }
+  if (/\bsign in to access\b|\byou are signed out\b|\bplease sign in\b/i.test(textSummary)) {
+    return { signedOut: true, reason: 'Signed-out prompt on page' }
+  }
+  return { signedOut: false }
+}
+
 export async function collectPageSnapshot(
   profileId: string,
   page: Page
@@ -278,6 +312,7 @@ export async function collectPageSnapshot(
 
   const url = page.url()
   const title = await page.title().catch(() => '')
+  const authSignal = detectAuthSignal(url, title, evaluated.elements, evaluated.textSummary)
 
   const refs = new Set(evaluated.elements.map((el) => el.ref))
   profileSnapshots.set(profileId, { page, refs })
@@ -287,7 +322,8 @@ export async function collectPageSnapshot(
     title,
     headings: evaluated.headings,
     elements: evaluated.elements,
-    textSummary: evaluated.textSummary
+    textSummary: evaluated.textSummary,
+    authSignal
   }
   const snapshotChars = JSON.stringify(basePayload).length
 

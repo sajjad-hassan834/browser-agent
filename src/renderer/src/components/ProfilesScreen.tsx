@@ -242,7 +242,7 @@ export function ProfilesScreen(): React.JSX.Element {
         setCloneBanner(
           `Cloned "${res.profile.name}" (${res.copiedFiles} files, ${mb} MB${
             res.skippedFiles > 0 ? `, ${res.skippedFiles} locked non-critical files skipped` : ''
-          }).`
+          }). Next: click Log in manually on this profile to sign in once.`
         )
         setFormModal(null)
       } else {
@@ -621,10 +621,9 @@ export function ProfilesScreen(): React.JSX.Element {
                       </div>
                       {profile.sourceType === 'clone' && (
                         <p className="mt-1.5 rounded-md bg-slate-50 px-2 py-1.5 text-[11px] leading-relaxed text-slate-600">
-                          Agent copy of {profile.chromeProfileDir ?? 'Chrome'} — signed in as of{' '}
-                          {formatLastUsed(profile.clonedAt)}. Changes in your real Chrome
-                          won&apos;t sync here. If a site asks to sign in again, use Log in
-                          manually once.
+                          Agent copy of {profile.chromeProfileDir ?? 'Chrome'} (cloned{' '}
+                          {formatLastUsed(profile.clonedAt)}). Changes in your real Chrome
+                          won&apos;t sync here. Sign in once in this copy using Log in manually.
                         </p>
                       )}
                       {isManualLogin && (
@@ -876,7 +875,7 @@ export function ProfilesScreen(): React.JSX.Element {
                   }`}
                 >
                   {createSource === 'clone'
-                    ? 'Recommended: makes a one-time isolated agent copy of your Chrome profile while Chrome stays open. Your real Chrome stays untouched.'
+                    ? 'Recommended: makes an isolated agent copy of your Chrome profile while Chrome stays open. Because Windows Chrome encrypts cookies per browser session, sign in once in this agent copy using Log in manually.'
                     : 'Advanced: runs directly in your real Chrome profile (requires closing Chrome or enabling Attach Mode).'}
                 </div>
 

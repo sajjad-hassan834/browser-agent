@@ -108,6 +108,10 @@ export interface PageSnapshot {
   elements: SnapshotElement[]
   textSummary: string
   snapshotChars: number
+  authSignal?: {
+    signedOut: boolean
+    reason?: string
+  }
 }
 
 export interface ToolFailure {
