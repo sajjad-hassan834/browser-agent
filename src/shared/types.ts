@@ -14,6 +14,20 @@ export interface SetupStatus {
 
 export type ProfileStatus = 'closed' | 'opening' | 'open' | 'closing' | 'manual_login' | 'error'
 
+export type ProfileSourceType = 'app' | 'chrome'
+
+export interface ChromeDiscoveredProfile {
+  folder: string
+  name: string
+  userName: string | null
+  avatarColor: string | null
+  alreadyAdded: boolean
+}
+
+export type DiscoverChromeProfilesResult =
+  | { ok: true; userDataDir: string; profiles: ChromeDiscoveredProfile[] }
+  | { ok: false; error: string }
+
 export type ManualLoginStartResult =
   | { ok: true; closedAgentBrowserFirst?: boolean; message: string }
   | { ok: false; error: string }
@@ -23,6 +37,8 @@ export interface Profile {
   name: string
   accountLabel: string | null
   allowedDomains: string[]
+  sourceType: ProfileSourceType
+  chromeProfileDir: string | null
   status: ProfileStatus
   createdAt: string
   lastUsedAt: string | null
@@ -335,6 +351,8 @@ export interface BrowserAgentApi {
     focus: (id: string) => Promise<ActionResult>
     checkLogin: (id: string) => Promise<ActionResult>
     startManualLogin: (id: string, loginUrl?: string) => Promise<ManualLoginStartResult>
+    discoverChrome: () => Promise<DiscoverChromeProfilesResult>
+    addChrome: (chromeProfileDir: string, displayName?: string) => Promise<ProfileMutationResult>
     onStatusChanged: (callback: (event: ProfileStatusEvent) => void) => () => void
   }
   browser: {

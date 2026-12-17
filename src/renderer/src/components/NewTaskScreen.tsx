@@ -343,7 +343,8 @@ export function NewTaskScreen(): React.JSX.Element {
                     profiles.map((profile) => (
                       <option key={profile.id} value={profile.id}>
                         {profile.name}
-                        {profile.accountLabel ? ` (${profile.accountLabel})` : ''}
+                        {profile.accountLabel ? ` (${profile.accountLabel})` : ''} ·{' '}
+                        {profile.sourceType === 'chrome' ? 'Chrome profile' : 'App profile'}
                       </option>
                     ))
                   )}

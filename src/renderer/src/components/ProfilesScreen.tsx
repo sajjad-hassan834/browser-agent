@@ -15,7 +15,12 @@ import {
   Users,
   X
 } from 'lucide-react'
-import type { DownloadRecord, Profile, ProfileStatus } from '@shared/types'
+import type {
+  ChromeDiscoveredProfile,
+  DownloadRecord,
+  Profile,
+  ProfileStatus
+} from '@shared/types'
 
 const STATUS_DISPLAY: Record<
   ProfileStatus,
@@ -80,6 +85,12 @@ export function ProfilesScreen(): React.JSX.Element {
   const [formLabel, setFormLabel] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
   const [formSubmitting, setFormSubmitting] = useState(false)
+  const [createSource, setCreateSource] = useState<'app' | 'chrome'>('app')
+  const [chromeProfiles, setChromeProfiles] = useState<ChromeDiscoveredProfile[]>([])
+  const [chromeDiscoverLoading, setChromeDiscoverLoading] = useState(false)
+  const [chromeDiscoverError, setChromeDiscoverError] = useState<string | null>(null)
+  const [selectedChromeFolder, setSelectedChromeFolder] = useState<string | null>(null)
+  const [chromeDisplayName, setChromeDisplayName] = useState('')
 
   // Delete confirmation modal state
   const [deleteTarget, setDeleteTarget] = useState<Profile | null>(null)
@@ -147,7 +158,60 @@ export function ProfilesScreen(): React.JSX.Element {
     setFormName('')
     setFormLabel('')
     setFormError(null)
+    setCreateSource('app')
+    setChromeProfiles([])
+    setChromeDiscoverError(null)
+    setSelectedChromeFolder(null)
+    setChromeDisplayName('')
     setFormModal({ mode: 'create' })
+  }
+
+  async function loadChromeProfiles(): Promise<void> {
+    setChromeDiscoverLoading(true)
+    setChromeDiscoverError(null)
+    try {
+      const res = await window.api.profiles.discoverChrome()
+      if (!res.ok) {
+        setChromeDiscoverError(res.error)
+        setChromeProfiles([])
+      } else {
+        setChromeProfiles(res.profiles)
+        const firstAvail = res.profiles.find((p) => !p.alreadyAdded)
+        if (firstAvail) {
+          setSelectedChromeFolder(firstAvail.folder)
+          setChromeDisplayName(firstAvail.name)
+        }
+      }
+    } catch (err) {
+      setChromeDiscoverError(
+        err instanceof Error ? err.message : 'Failed to discover Chrome profiles.'
+      )
+    } finally {
+      setChromeDiscoverLoading(false)
+    }
+  }
+
+  async function handleAddChromeProfile(e: React.FormEvent): Promise<void> {
+    e.preventDefault()
+    if (!selectedChromeFolder) {
+      setFormError('Select a Chrome profile first.')
+      return
+    }
+    setFormSubmitting(true)
+    setFormError(null)
+    try {
+      const res = await window.api.profiles.addChrome(selectedChromeFolder, chromeDisplayName)
+      if (!res.ok) {
+        setFormError(res.error)
+        return
+      }
+      setProfiles((prev) => [...prev, res.profile])
+      setFormModal(null)
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to add Chrome profile.')
+    } finally {
+      setFormSubmitting(false)
+    }
   }
 
   function openRenameModal(profile: Profile): void {
@@ -374,11 +438,25 @@ export function ProfilesScreen(): React.JSX.Element {
                   <div>
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <h2 className="truncate text-sm font-semibold text-slate-900">
-                          {profile.name}
-                        </h2>
+                        <div className="flex items-center gap-1.5">
+                          <h2 className="truncate text-sm font-semibold text-slate-900">
+                            {profile.name}
+                          </h2>
+                          <span
+                            className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                              profile.sourceType === 'chrome'
+                                ? 'bg-blue-50 text-blue-700'
+                                : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {profile.sourceType === 'chrome' ? 'Chrome profile' : 'App profile'}
+                          </span>
+                        </div>
                         <p className="mt-0.5 truncate text-xs text-slate-500">
-                          {profile.accountLabel ?? 'No account label'}
+                          {profile.accountLabel ??
+                            (profile.sourceType === 'chrome' && profile.chromeProfileDir
+                              ? `Folder: ${profile.chromeProfileDir}`
+                              : 'No account label')}
                         </p>
                       </div>
 
@@ -568,16 +646,157 @@ export function ProfilesScreen(): React.JSX.Element {
         >
           <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
             <h2 id="profile-modal-title" className="text-base font-semibold text-slate-900">
-              {formModal.mode === 'rename' ? 'Rename Profile' : 'New Profile'}
+              {formModal.mode === 'rename' ? 'Rename Profile' : 'Add Profile'}
             </h2>
+
+            {formModal.mode === 'create' && (
+              <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreateSource('app')
+                    setFormError(null)
+                  }}
+                  className={`cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                    createSource === 'app'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  New app profile
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreateSource('chrome')
+                    setFormError(null)
+                    void loadChromeProfiles()
+                  }}
+                  className={`cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                    createSource === 'chrome'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Existing Chrome profile
+                </button>
+              </div>
+            )}
+
+            {formModal.mode === 'create' && createSource === 'chrome' ? (
+              <form onSubmit={(e) => void handleAddChromeProfile(e)} className="mt-4 space-y-3">
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+                  Agent actions happen in your real Chrome profile (history, downloads, and
+                  extensions are shared). Close normal Chrome before running tasks.
+                </div>
+
+                {chromeDiscoverLoading ? (
+                  <div className="py-6 text-center text-xs text-slate-400">
+                    Scanning Chrome profiles…
+                  </div>
+                ) : chromeDiscoverError ? (
+                  <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                    {chromeDiscoverError}
+                  </p>
+                ) : (
+                  <>
+                    <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                      {chromeProfiles.map((cp) => {
+                        const selected = selectedChromeFolder === cp.folder
+                        return (
+                          <button
+                            key={cp.folder}
+                            type="button"
+                            disabled={cp.alreadyAdded}
+                            onClick={() => {
+                              setSelectedChromeFolder(cp.folder)
+                              setChromeDisplayName(cp.name)
+                              setFormError(null)
+                            }}
+                            className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
+                              cp.alreadyAdded
+                                ? 'cursor-not-allowed border-slate-200 bg-slate-50 opacity-60'
+                                : selected
+                                  ? 'cursor-pointer border-blue-600 bg-blue-50/50'
+                                  : 'cursor-pointer border-slate-200 hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span
+                                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold text-white"
+                                style={{ backgroundColor: cp.avatarColor ?? '#3b82f6' }}
+                              >
+                                {cp.name.charAt(0).toUpperCase()}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="truncate font-medium text-slate-900">{cp.name}</div>
+                                <div className="truncate text-[11px] text-slate-400">
+                                  {cp.folder}
+                                  {cp.userName ? ` · ${cp.userName}` : ''}
+                                </div>
+                              </div>
+                            </div>
+                            {cp.alreadyAdded && (
+                              <span className="shrink-0 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                                Added
+                              </span>
+                            )}
+                          </button>
+                        )
+                      })}
+                    </div>
+
+                    {selectedChromeFolder && (
+                      <div>
+                        <label
+                          htmlFor="chrome-display-name"
+                          className="block text-xs font-medium text-slate-700"
+                        >
+                          Display name in Browser Agent
+                        </label>
+                        <input
+                          id="chrome-display-name"
+                          type="text"
+                          maxLength={60}
+                          value={chromeDisplayName}
+                          onChange={(e) => setChromeDisplayName(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                        />
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {formError && <p className="text-xs font-medium text-red-600">{formError}</p>}
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    disabled={formSubmitting}
+                    onClick={() => setFormModal(null)}
+                    className="cursor-pointer rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={formSubmitting || !selectedChromeFolder || chromeDiscoverLoading}
+                    className="cursor-pointer rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {formSubmitting ? 'Adding…' : 'Add Chrome profile'}
+                  </button>
+                </div>
+              </form>
+            ) : (
+            <>
             <p className="mt-1 text-xs text-slate-500">
-              Each profile gets an isolated Chrome directory for cookies, logins, and downloads.
+              Each app profile gets an isolated Chrome directory for cookies, logins, and downloads.
             </p>
 
             <form onSubmit={(e) => void handleFormSubmit(e)} className="mt-4 space-y-4">
               <div>
                 <label htmlFor="profile-name" className="block text-xs font-medium text-slate-700">
-                  Name <span className="text-red-500">*</span>
+                  Name <span className="text-red-50">*</span>
                 </label>
                 <input
                   id="profile-name"
@@ -630,6 +849,8 @@ export function ProfilesScreen(): React.JSX.Element {
                 </button>
               </div>
             </form>
+            </>
+            )}
           </div>
         </div>
       )}
@@ -785,11 +1006,14 @@ export function ProfilesScreen(): React.JSX.Element {
         >
           <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
             <h2 id="delete-modal-title" className="text-base font-semibold text-slate-900">
-              Delete &ldquo;{deleteTarget.name}&rdquo;?
+              {deleteTarget.sourceType === 'chrome'
+                ? `Remove “${deleteTarget.name}” from Browser Agent?`
+                : `Delete “${deleteTarget.name}”?`}
             </h2>
             <p className="mt-2 text-sm text-slate-600">
-              All saved logins, cookies, and browser data for this profile will be permanently
-              deleted.
+              {deleteTarget.sourceType === 'chrome'
+                ? 'This only removes the profile from Browser Agent. Your real Google Chrome profile, logins, history, and bookmarks will NOT be deleted.'
+                : 'All saved logins, cookies, and browser data for this profile will be permanently deleted.'}
               {deleteTarget.status === 'open' &&
                 ' Its open Chrome window will be closed first.'}
             </p>
@@ -809,7 +1033,11 @@ export function ProfilesScreen(): React.JSX.Element {
                 onClick={() => void confirmDelete()}
                 className="cursor-pointer rounded-lg bg-red-600 px-4 py-2 text-xs font-medium text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {deletingId === deleteTarget.id ? 'Deleting…' : 'Delete profile'}
+                {deletingId === deleteTarget.id
+                  ? 'Removing…'
+                  : deleteTarget.sourceType === 'chrome'
+                    ? 'Remove from app'
+                    : 'Delete profile'}
               </button>
             </div>
           </div>

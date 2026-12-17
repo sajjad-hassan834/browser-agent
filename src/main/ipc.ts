@@ -29,7 +29,13 @@ import {
   pickAttachmentsDialog
 } from './downloads'
 import type { AppPaths } from './paths'
-import { createProfile, setProfileAllowlist, updateProfile } from './profiles'
+import {
+  addChromeProfile,
+  createProfile,
+  discoverChromeProfiles,
+  setProfileAllowlist,
+  updateProfile
+} from './profiles'
 import {
   clearApiKey,
   getSettings,
@@ -128,6 +134,27 @@ export function registerIpcHandlers(
         id,
         typeof initialUrl === 'string' ? initialUrl : undefined
       )
+    }
+  )
+
+  ipcMain.handle(IPC_CHANNELS.PROFILES_DISCOVER_CHROME, () => {
+    const chrome = detectChromeInstallation()
+    return discoverChromeProfiles(db, chrome.installed)
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.PROFILES_ADD_CHROME,
+    (_event, chromeProfileDir: unknown, displayName?: unknown): ProfileMutationResult => {
+      const chrome = detectChromeInstallation()
+      const result = addChromeProfile(db, chrome.installed, chromeProfileDir, displayName)
+      if (!result.ok) return result
+      return {
+        ok: true,
+        profile: {
+          ...result.profile,
+          status: browserManager.getStatus(result.profile.id)
+        }
+      }
     }
   )
 

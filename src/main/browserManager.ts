@@ -78,9 +78,58 @@ export function detectChromeInstallation(): { installed: boolean; path: string |
   return { installed: false, path: null }
 }
 
-function formatLaunchError(err: unknown): string {
+function isSystemChromeLockingUserData(userDataDir: string): boolean {
+  if (process.platform !== 'win32') return false
+  try {
+    const normalizedTarget = resolve(userDataDir).toLowerCase()
+    const defaultDir = process.env.LOCALAPPDATA
+      ? resolve(process.env.LOCALAPPDATA, 'Google/Chrome/User Data').toLowerCase()
+      : ''
+    const ps = `Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -notlike '*--type=*' } | Select-Object -ExpandProperty CommandLine`
+    const out = execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    })
+    const lines = out
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+    for (const cmd of lines) {
+      // Skip Playwright-controlled Chrome processes
+      if (cmd.includes('--remote-debugging-pipe') || cmd.includes('--remote-debugging-port')) {
+        continue
+      }
+      const match = cmd.match(/--user-data-dir=(?:"([^"]+)"|([^\s]+))/i)
+      const dir = (match?.[1] ?? match?.[2] ?? '').trim()
+      if (!dir && defaultDir && normalizedTarget === defaultDir) {
+        return true
+      }
+      if (dir && resolve(dir).toLowerCase() === normalizedTarget) {
+        return true
+      }
+    }
+  } catch {
+    // Fallback to lockfile check if WMI query fails
+    if (existsSync(resolve(userDataDir, 'lockfile'))) {
+      return true
+    }
+  }
+  return false
+}
+
+function formatLaunchError(err: unknown, isChromeProfile = false): string {
   const msg = err instanceof Error ? err.message : String(err)
   const lower = msg.toLowerCase()
+  if (
+    isChromeProfile &&
+    (lower.includes('processsingleton') ||
+      lower.includes('in use') ||
+      lower.includes('lock') ||
+      lower.includes('exitcode=21') ||
+      lower.includes('target page, context or browser has been closed'))
+  ) {
+    return 'Close Chrome first, then run the task — the agent needs exclusive access to this profile while it works.'
+  }
   if (
     lower.includes("executable doesn't exist") ||
     lower.includes('chromium distribution') ||
@@ -324,17 +373,57 @@ export class BrowserManager {
       return { ok: false, error: 'Profile is currently transitioning. Please wait.' }
     }
 
-    const profileFolder = resolveProfileFolder(this.paths.profilesDir, row.folder_name)
-    if (!profileFolder) {
-      this.setStatus(profileId, 'error')
-      return { ok: false, error: 'Invalid profile folder path.' }
-    }
+    const isChromeProfile = row.source_type === 'chrome'
+    let launchUserDataDir: string
+    const launchArgs = ['--no-first-run', '--no-default-browser-check']
 
-    if (!existsSync(profileFolder)) {
-      console.warn(
-        `[browser] Profile folder missing on disk for ${profileId}; recreating ${profileFolder}`
-      )
-      mkdirSync(profileFolder, { recursive: true })
+    if (isChromeProfile) {
+      const userDataDir = row.chrome_user_data_dir
+      const chromeProfileDir = row.chrome_profile_dir
+      if (!userDataDir || !chromeProfileDir || !existsSync(resolve(userDataDir, chromeProfileDir))) {
+        this.setStatus(profileId, 'error')
+        return {
+          ok: false,
+          error: `Chrome profile folder "${chromeProfileDir ?? ''}" was not found. It may have been removed or renamed in Chrome.`
+        }
+      }
+
+      // Check if another Chrome profile from the same User Data dir is open under Playwright
+      for (const [openId] of this.openContexts.entries()) {
+        if (openId === profileId) continue
+        const other = getProfileRow(this.db, openId)
+        if (other?.source_type === 'chrome' && other.chrome_user_data_dir === userDataDir) {
+          return {
+            ok: false,
+            error: `Close "${other.name}" first — only one Chrome profile can be automated at a time.`
+          }
+        }
+      }
+
+      if (isSystemChromeLockingUserData(userDataDir)) {
+        return {
+          ok: false,
+          error:
+            'Close Chrome first, then run the task — the agent needs exclusive access to this profile while it works.'
+        }
+      }
+
+      launchUserDataDir = userDataDir
+      launchArgs.push(`--profile-directory=${chromeProfileDir}`)
+    } else {
+      const profileFolder = resolveProfileFolder(this.paths.profilesDir, row.folder_name)
+      if (!profileFolder) {
+        this.setStatus(profileId, 'error')
+        return { ok: false, error: 'Invalid profile folder path.' }
+      }
+
+      if (!existsSync(profileFolder)) {
+        console.warn(
+          `[browser] Profile folder missing on disk for ${profileId}; recreating ${profileFolder}`
+        )
+        mkdirSync(profileFolder, { recursive: true })
+      }
+      launchUserDataDir = profileFolder
     }
 
     const downloadsPath = resolve(this.paths.downloadsDir, row.id)
@@ -343,7 +432,7 @@ export class BrowserManager {
     this.setStatus(profileId, 'opening')
 
     try {
-      const context = await chromium.launchPersistentContext(profileFolder, {
+      const context = await chromium.launchPersistentContext(launchUserDataDir, {
         channel: 'chrome',
         headless: false,
         viewport: null,
@@ -351,7 +440,7 @@ export class BrowserManager {
         downloadsPath,
         chromiumSandbox: true,
         ignoreDefaultArgs: ['--enable-automation', '--no-sandbox'],
-        args: ['--no-first-run', '--no-default-browser-check']
+        args: launchArgs
       })
 
       const initialPage = context.pages()[0] ?? (await context.newPage())
@@ -396,7 +485,7 @@ export class BrowserManager {
       return { ok: true }
     } catch (err) {
       this.setStatus(profileId, 'error')
-      return { ok: false, error: formatLaunchError(err) }
+      return { ok: false, error: formatLaunchError(err, isChromeProfile) }
     }
   }
 
@@ -443,12 +532,43 @@ export class BrowserManager {
       }
     }
 
-    const profileFolder = resolveProfileFolder(this.paths.profilesDir, row.folder_name)
-    if (!profileFolder) {
-      return { ok: false, error: 'Invalid profile folder path.' }
-    }
-    if (!existsSync(profileFolder)) {
-      mkdirSync(profileFolder, { recursive: true })
+    const isChromeProfile = row.source_type === 'chrome'
+    let launchUserDataDir: string
+    const spawnArgs: string[] = []
+    if (isChromeProfile) {
+      if (
+        !row.chrome_user_data_dir ||
+        !row.chrome_profile_dir ||
+        !existsSync(resolve(row.chrome_user_data_dir, row.chrome_profile_dir))
+      ) {
+        return {
+          ok: false,
+          error: `Chrome profile folder "${row.chrome_profile_dir ?? ''}" was not found.`
+        }
+      }
+      launchUserDataDir = row.chrome_user_data_dir
+      spawnArgs.push(
+        `--user-data-dir=${launchUserDataDir}`,
+        `--profile-directory=${row.chrome_profile_dir}`,
+        '--no-first-run',
+        '--no-default-browser-check',
+        parsed.toString()
+      )
+    } else {
+      const profileFolder = resolveProfileFolder(this.paths.profilesDir, row.folder_name)
+      if (!profileFolder) {
+        return { ok: false, error: 'Invalid profile folder path.' }
+      }
+      if (!existsSync(profileFolder)) {
+        mkdirSync(profileFolder, { recursive: true })
+      }
+      launchUserDataDir = profileFolder
+      spawnArgs.push(
+        `--user-data-dir=${launchUserDataDir}`,
+        '--no-first-run',
+        '--no-default-browser-check',
+        parsed.toString()
+      )
     }
 
     let closedAgentBrowserFirst = false
@@ -465,14 +585,10 @@ export class BrowserManager {
 
     try {
       // Launch user's normal Chrome without Playwright, remote-debugging, or automation flags
-      const child = spawn(
-        chrome.path,
-        [`--user-data-dir=${profileFolder}`, '--no-first-run', '--no-default-browser-check', parsed.toString()],
-        {
-          detached: false,
-          stdio: 'ignore'
-        }
-      )
+      const child = spawn(chrome.path, spawnArgs, {
+        detached: false,
+        stdio: 'ignore'
+      })
 
       this.manualLoginProcesses.set(profileId, child)
       const openedAt = new Date().toISOString()

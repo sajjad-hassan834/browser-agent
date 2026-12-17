@@ -1764,6 +1764,11 @@ export class AgentLoop {
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unexpected agent loop error.'
       finalize('failed', msg)
+    } finally {
+      const activeProfileRow = getProfileRow(this.db, profileId)
+      if (activeProfileRow?.source_type === 'chrome') {
+        await this.browserManager.closeProfile(profileId).catch(() => {})
+      }
     }
   }
 
