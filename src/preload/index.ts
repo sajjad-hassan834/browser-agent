@@ -3,6 +3,7 @@ import { IPC_CHANNELS } from '../shared/ipc'
 import type {
   ApprovalDecision,
   BrowserAgentApi,
+  CloneProgressEvent,
   ProfileStatusEvent,
   SettingsUpdateInput,
   TaskEvent
@@ -29,6 +30,18 @@ const api: BrowserAgentApi = {
     discoverChrome: () => ipcRenderer.invoke(IPC_CHANNELS.PROFILES_DISCOVER_CHROME),
     addChrome: (chromeProfileDir: string, displayName?: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.PROFILES_ADD_CHROME, chromeProfileDir, displayName),
+    cloneChrome: (chromeProfileDir: string, displayName?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PROFILES_CLONE_CHROME, chromeProfileDir, displayName),
+    refreshClone: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.PROFILES_REFRESH_CLONE, id),
+    onCloneProgress: (callback: (event: CloneProgressEvent) => void) => {
+      const listener = (_ipcEvent: IpcRendererEvent, payload: CloneProgressEvent): void => {
+        callback(payload)
+      }
+      ipcRenderer.on(IPC_CHANNELS.PROFILES_CLONE_PROGRESS, listener)
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.PROFILES_CLONE_PROGRESS, listener)
+      }
+    },
     setAllowlist: (id: string, domains: string[]) =>
       ipcRenderer.invoke(IPC_CHANNELS.PROFILES_SET_ALLOWLIST, id, domains),
     onStatusChanged: (callback: (event: ProfileStatusEvent) => void) => {

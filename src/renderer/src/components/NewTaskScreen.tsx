@@ -359,7 +359,11 @@ export function NewTaskScreen(): React.JSX.Element {
                       <option key={profile.id} value={profile.id}>
                         {profile.name}
                         {profile.accountLabel ? ` (${profile.accountLabel})` : ''} ·{' '}
-                        {profile.sourceType === 'chrome' ? 'Chrome profile' : 'App profile'}
+                        {profile.sourceType === 'clone'
+                          ? 'Agent copy'
+                          : profile.sourceType === 'chrome'
+                            ? 'Chrome profile'
+                            : 'App profile'}
                       </option>
                     ))
                   )}

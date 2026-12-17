@@ -10,6 +10,7 @@ import {
   LogIn,
   Pencil,
   Plus,
+  RefreshCw,
   Square,
   Trash2,
   Users,
@@ -18,6 +19,7 @@ import {
 import type {
   AttachStatus,
   ChromeDiscoveredProfile,
+  CloneProgressEvent,
   DownloadRecord,
   Profile,
   ProfileStatus
@@ -86,12 +88,16 @@ export function ProfilesScreen(): React.JSX.Element {
   const [formLabel, setFormLabel] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
   const [formSubmitting, setFormSubmitting] = useState(false)
-  const [createSource, setCreateSource] = useState<'app' | 'chrome'>('app')
+  const [createSource, setCreateSource] = useState<'clone' | 'app' | 'chrome'>('clone')
   const [chromeProfiles, setChromeProfiles] = useState<ChromeDiscoveredProfile[]>([])
   const [chromeDiscoverLoading, setChromeDiscoverLoading] = useState(false)
   const [chromeDiscoverError, setChromeDiscoverError] = useState<string | null>(null)
   const [selectedChromeFolder, setSelectedChromeFolder] = useState<string | null>(null)
   const [chromeDisplayName, setChromeDisplayName] = useState('')
+  const [cloneProgress, setCloneProgress] = useState<CloneProgressEvent | null>(null)
+  const [cloneBanner, setCloneBanner] = useState<string | null>(null)
+  const [refreshTarget, setRefreshTarget] = useState<Profile | null>(null)
+  const [refreshBusy, setRefreshBusy] = useState(false)
 
   // Delete confirmation modal state
   const [deleteTarget, setDeleteTarget] = useState<Profile | null>(null)
@@ -162,9 +168,14 @@ export function ProfilesScreen(): React.JSX.Element {
       )
     })
 
+    const unsubscribeClone = window.api.profiles.onCloneProgress((ev) => {
+      setCloneProgress(ev)
+    })
+
     return () => {
       active = false
       unsubscribe()
+      unsubscribeClone()
     }
   }, [])
 
@@ -172,15 +183,17 @@ export function ProfilesScreen(): React.JSX.Element {
     setFormName('')
     setFormLabel('')
     setFormError(null)
-    setCreateSource('app')
+    setCreateSource('clone')
     setChromeProfiles([])
     setChromeDiscoverError(null)
     setSelectedChromeFolder(null)
     setChromeDisplayName('')
+    setCloneProgress(null)
     setFormModal({ mode: 'create' })
+    void loadChromeProfiles('clone')
   }
 
-  async function loadChromeProfiles(): Promise<void> {
+  async function loadChromeProfiles(mode: 'clone' | 'chrome' = createSource === 'chrome' ? 'chrome' : 'clone'): Promise<void> {
     setChromeDiscoverLoading(true)
     setChromeDiscoverError(null)
     try {
@@ -190,10 +203,13 @@ export function ProfilesScreen(): React.JSX.Element {
         setChromeProfiles([])
       } else {
         setChromeProfiles(res.profiles)
-        const firstAvail = res.profiles.find((p) => !p.alreadyAdded)
+        const firstAvail =
+          mode === 'clone' ? res.profiles[0] : res.profiles.find((p) => !p.alreadyAdded)
         if (firstAvail) {
           setSelectedChromeFolder(firstAvail.folder)
-          setChromeDisplayName(firstAvail.name)
+          setChromeDisplayName(
+            mode === 'clone' ? `${firstAvail.name} (Agent)`.slice(0, 60) : firstAvail.name
+          )
         }
       }
     } catch (err) {
@@ -213,18 +229,61 @@ export function ProfilesScreen(): React.JSX.Element {
     }
     setFormSubmitting(true)
     setFormError(null)
+    setCloneProgress(null)
     try {
-      const res = await window.api.profiles.addChrome(selectedChromeFolder, chromeDisplayName)
-      if (!res.ok) {
-        setFormError(res.error)
-        return
+      if (createSource === 'clone') {
+        const res = await window.api.profiles.cloneChrome(selectedChromeFolder, chromeDisplayName)
+        if (!res.ok) {
+          setFormError(res.error)
+          return
+        }
+        setProfiles((prev) => [...prev, res.profile])
+        const mb = (res.copiedBytes / (1024 * 1024)).toFixed(1)
+        setCloneBanner(
+          `Cloned "${res.profile.name}" (${res.copiedFiles} files, ${mb} MB${
+            res.skippedFiles > 0 ? `, ${res.skippedFiles} locked non-critical files skipped` : ''
+          }).`
+        )
+        setFormModal(null)
+      } else {
+        const res = await window.api.profiles.addChrome(selectedChromeFolder, chromeDisplayName)
+        if (!res.ok) {
+          setFormError(res.error)
+          return
+        }
+        setProfiles((prev) => [...prev, res.profile])
+        setFormModal(null)
       }
-      setProfiles((prev) => [...prev, res.profile])
-      setFormModal(null)
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to add Chrome profile.')
     } finally {
       setFormSubmitting(false)
+      setCloneProgress(null)
+    }
+  }
+
+  async function confirmRefreshClone(): Promise<void> {
+    if (!refreshTarget) return
+    setRefreshBusy(true)
+    setBannerError(null)
+    setCloneProgress(null)
+    try {
+      const res = await window.api.profiles.refreshClone(refreshTarget.id)
+      if (!res.ok) {
+        setBannerError(res.error)
+      } else {
+        setProfiles((prev) => prev.map((p) => (p.id === res.profile.id ? res.profile : p)))
+        const mb = (res.copiedBytes / (1024 * 1024)).toFixed(1)
+        setCloneBanner(
+          `Refreshed "${res.profile.name}" (${res.copiedFiles} files, ${mb} MB${
+            res.skippedFiles > 0 ? `, ${res.skippedFiles} locked files skipped` : ''
+          }).`
+        )
+      }
+    } finally {
+      setRefreshBusy(false)
+      setRefreshTarget(null)
+      setCloneProgress(null)
     }
   }
 
@@ -444,6 +503,19 @@ export function ProfilesScreen(): React.JSX.Element {
           </div>
         </div>
 
+        {cloneBanner && (
+          <div className="flex items-start justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900">
+            <span>{cloneBanner}</span>
+            <button
+              type="button"
+              onClick={() => setCloneBanner(null)}
+              className="cursor-pointer rounded p-0.5 text-emerald-700 hover:bg-emerald-100"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         {bannerError && (
           <div
             role="alert"
@@ -504,12 +576,18 @@ export function ProfilesScreen(): React.JSX.Element {
                           </h2>
                           <span
                             className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                              profile.sourceType === 'chrome'
-                                ? 'bg-blue-50 text-blue-700'
-                                : 'bg-slate-100 text-slate-600'
+                              profile.sourceType === 'clone'
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : profile.sourceType === 'chrome'
+                                  ? 'bg-blue-50 text-blue-700'
+                                  : 'bg-slate-100 text-slate-600'
                             }`}
                           >
-                            {profile.sourceType === 'chrome' ? 'Chrome profile' : 'App profile'}
+                            {profile.sourceType === 'clone'
+                              ? 'Agent copy'
+                              : profile.sourceType === 'chrome'
+                                ? 'Chrome profile'
+                                : 'App profile'}
                           </span>
                         </div>
                         <p className="mt-0.5 truncate text-xs text-slate-500">
@@ -541,6 +619,14 @@ export function ProfilesScreen(): React.JSX.Element {
                             : 'All allowed'}
                         </span>
                       </div>
+                      {profile.sourceType === 'clone' && (
+                        <p className="mt-1.5 rounded-md bg-slate-50 px-2 py-1.5 text-[11px] leading-relaxed text-slate-600">
+                          Agent copy of {profile.chromeProfileDir ?? 'Chrome'} — signed in as of{' '}
+                          {formatLastUsed(profile.clonedAt)}. Changes in your real Chrome
+                          won&apos;t sync here. If a site asks to sign in again, use Log in
+                          manually once.
+                        </p>
+                      )}
                       {isManualLogin && (
                         <p className="mt-1.5 rounded-md bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800">
                           Manual login open — finish signing in, then close that Chrome window.
@@ -623,6 +709,27 @@ export function ProfilesScreen(): React.JSX.Element {
                     >
                       <Pencil className="h-3.5 w-3.5" />
                     </button>
+
+                    {profile.sourceType === 'clone' && (
+                      <button
+                        type="button"
+                        disabled={isTransitioning || isOpen}
+                        onClick={() => setRefreshTarget(profile)}
+                        title={
+                          isOpen
+                            ? 'Close profile before refreshing clone'
+                            : 'Refresh clone from Chrome'
+                        }
+                        aria-label={`Refresh clone ${profile.name}`}
+                        className={`inline-flex items-center justify-center rounded-lg border border-slate-200 p-1.5 text-slate-600 transition-colors ${
+                          isTransitioning || isOpen
+                            ? 'cursor-not-allowed opacity-40'
+                            : 'cursor-pointer hover:bg-slate-50 hover:text-slate-900'
+                        }`}
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -710,14 +817,29 @@ export function ProfilesScreen(): React.JSX.Element {
             </h2>
 
             {formModal.mode === 'create' && (
-              <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-slate-100 p-1">
+              <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-lg bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreateSource('clone')
+                    setFormError(null)
+                    void loadChromeProfiles('clone')
+                  }}
+                  className={`cursor-pointer rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                    createSource === 'clone'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Clone Chrome
+                </button>
                 <button
                   type="button"
                   onClick={() => {
                     setCreateSource('app')
                     setFormError(null)
                   }}
-                  className={`cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                  className={`cursor-pointer rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors ${
                     createSource === 'app'
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -730,24 +852,32 @@ export function ProfilesScreen(): React.JSX.Element {
                   onClick={() => {
                     setCreateSource('chrome')
                     setFormError(null)
-                    void loadChromeProfiles()
+                    void loadChromeProfiles('chrome')
                   }}
-                  className={`cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                  className={`cursor-pointer rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors ${
                     createSource === 'chrome'
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Existing Chrome profile
+                  Link live Chrome
                 </button>
               </div>
             )}
 
-            {formModal.mode === 'create' && createSource === 'chrome' ? (
+            {formModal.mode === 'create' &&
+            (createSource === 'clone' || createSource === 'chrome') ? (
               <form onSubmit={(e) => void handleAddChromeProfile(e)} className="mt-4 space-y-3">
-                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
-                  Agent actions happen in your real Chrome profile (history, downloads, and
-                  extensions are shared). Close normal Chrome before running tasks.
+                <div
+                  className={`rounded-lg border px-3 py-2 text-[11px] ${
+                    createSource === 'clone'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                      : 'border-amber-200 bg-amber-50 text-amber-800'
+                  }`}
+                >
+                  {createSource === 'clone'
+                    ? 'Recommended: makes a one-time isolated agent copy of your Chrome profile while Chrome stays open. Your real Chrome stays untouched.'
+                    : 'Advanced: runs directly in your real Chrome profile (requires closing Chrome or enabling Attach Mode).'}
                 </div>
 
                 {chromeDiscoverLoading ? (
@@ -763,18 +893,23 @@ export function ProfilesScreen(): React.JSX.Element {
                     <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
                       {chromeProfiles.map((cp) => {
                         const selected = selectedChromeFolder === cp.folder
+                        const disabled = createSource === 'chrome' && cp.alreadyAdded
                         return (
                           <button
                             key={cp.folder}
                             type="button"
-                            disabled={cp.alreadyAdded}
+                            disabled={disabled}
                             onClick={() => {
                               setSelectedChromeFolder(cp.folder)
-                              setChromeDisplayName(cp.name)
+                              setChromeDisplayName(
+                                createSource === 'clone'
+                                  ? `${cp.name} (Agent)`.slice(0, 60)
+                                  : cp.name
+                              )
                               setFormError(null)
                             }}
                             className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
-                              cp.alreadyAdded
+                              disabled
                                 ? 'cursor-not-allowed border-slate-200 bg-slate-50 opacity-60'
                                 : selected
                                   ? 'cursor-pointer border-blue-600 bg-blue-50/50'
@@ -796,7 +931,7 @@ export function ProfilesScreen(): React.JSX.Element {
                                 </div>
                               </div>
                             </div>
-                            {cp.alreadyAdded && (
+                            {createSource === 'chrome' && cp.alreadyAdded && (
                               <span className="shrink-0 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
                                 Added
                               </span>
@@ -827,6 +962,17 @@ export function ProfilesScreen(): React.JSX.Element {
                   </>
                 )}
 
+                {cloneProgress && (
+                  <div className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">
+                    {cloneProgress.phase} ({cloneProgress.copiedFiles} files ·{' '}
+                    {(cloneProgress.copiedBytes / (1024 * 1024)).toFixed(1)} MB
+                    {cloneProgress.skippedFiles > 0
+                      ? ` · ${cloneProgress.skippedFiles} skipped`
+                      : ''}
+                    )
+                  </div>
+                )}
+
                 {formError && <p className="text-xs font-medium text-red-600">{formError}</p>}
 
                 <div className="flex items-center justify-end gap-2 pt-2">
@@ -843,7 +989,13 @@ export function ProfilesScreen(): React.JSX.Element {
                     disabled={formSubmitting || !selectedChromeFolder || chromeDiscoverLoading}
                     className="cursor-pointer rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    {formSubmitting ? 'Adding…' : 'Add Chrome profile'}
+                    {formSubmitting
+                      ? createSource === 'clone'
+                        ? 'Cloning…'
+                        : 'Adding…'
+                      : createSource === 'clone'
+                        ? 'Clone for agent'
+                        : 'Add Chrome profile'}
                   </button>
                 </div>
               </form>
@@ -1119,6 +1271,51 @@ export function ProfilesScreen(): React.JSX.Element {
                 className="w-full cursor-pointer rounded-lg px-3.5 py-1.5 text-xs font-medium text-slate-500 hover:bg-slate-100"
               >
                 Not now
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Refresh Clone Confirmation Modal */}
+      {refreshTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="refresh-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+            <h2 id="refresh-modal-title" className="text-base font-semibold text-slate-900">
+              Refresh clone &ldquo;{refreshTarget.name}&rdquo;?
+            </h2>
+            <p className="mt-2 text-sm text-slate-600">
+              This will re-copy your Chrome profile ({refreshTarget.chromeProfileDir}) and
+              overwrite the agent copy&apos;s current session, cookies, and history. Your real
+              Chrome profile will not be modified.
+            </p>
+            {cloneProgress && (
+              <p className="mt-3 rounded-lg bg-blue-50 px-3 py-2 text-xs text-blue-900">
+                {cloneProgress.phase} ({cloneProgress.copiedFiles} files ·{' '}
+                {(cloneProgress.copiedBytes / (1024 * 1024)).toFixed(1)} MB)
+              </p>
+            )}
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={refreshBusy}
+                onClick={() => setRefreshTarget(null)}
+                className="cursor-pointer rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={refreshBusy}
+                onClick={() => void confirmRefreshClone()}
+                className="cursor-pointer rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+              >
+                {refreshBusy ? 'Refreshing…' : 'Refresh clone'}
               </button>
             </div>
           </div>

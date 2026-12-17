@@ -22,6 +22,7 @@ export interface ProfileRow {
   source_type: string
   chrome_user_data_dir: string | null
   chrome_profile_dir: string | null
+  cloned_at: string | null
 }
 
 const MAX_NAME_LENGTH = 60
@@ -57,14 +58,16 @@ export function isDomainAllowed(
 }
 
 export function toProfile(row: ProfileRow, status: ProfileStatus = 'closed'): Profile {
-  const sourceType = row.source_type === 'chrome' ? 'chrome' : 'app'
+  const sourceType =
+    row.source_type === 'chrome' ? 'chrome' : row.source_type === 'clone' ? 'clone' : 'app'
   return {
     id: row.id,
     name: row.name,
     accountLabel: row.account_label,
     allowedDomains: parseAllowedDomains(row.allowed_domains),
     sourceType,
-    chromeProfileDir: sourceType === 'chrome' ? row.chrome_profile_dir : null,
+    chromeProfileDir: sourceType === 'app' ? null : row.chrome_profile_dir,
+    clonedAt: sourceType === 'clone' ? row.cloned_at : null,
     status,
     createdAt: row.created_at,
     lastUsedAt: row.last_used_at
@@ -120,7 +123,7 @@ export function resolveProfileFolder(profilesDir: string, folderName: string): s
 }
 
 const PROFILE_SELECT_COLS =
-  'id, name, account_label, folder_name, created_at, last_used_at, allowed_domains, source_type, chrome_user_data_dir, chrome_profile_dir'
+  'id, name, account_label, folder_name, created_at, last_used_at, allowed_domains, source_type, chrome_user_data_dir, chrome_profile_dir, cloned_at'
 
 export function listProfileRows(db: Database.Database): ProfileRow[] {
   return db
@@ -194,6 +197,7 @@ export function createProfile(
       allowedDomains: [],
       sourceType: 'app',
       chromeProfileDir: null,
+      clonedAt: null,
       status: 'closed',
       createdAt,
       lastUsedAt: null
@@ -355,6 +359,7 @@ export function addChromeProfile(
       allowedDomains: [],
       sourceType: 'chrome',
       chromeProfileDir,
+      clonedAt: null,
       status: 'closed',
       createdAt,
       lastUsedAt: null

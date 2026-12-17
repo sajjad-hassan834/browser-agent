@@ -14,7 +14,7 @@ export interface SetupStatus {
 
 export type ProfileStatus = 'closed' | 'opening' | 'open' | 'closing' | 'manual_login' | 'error'
 
-export type ProfileSourceType = 'app' | 'chrome'
+export type ProfileSourceType = 'app' | 'chrome' | 'clone'
 
 export interface ChromeDiscoveredProfile {
   folder: string
@@ -39,6 +39,23 @@ export interface AttachStatus {
   portInUseByOther: boolean
 }
 
+export interface CloneProgressEvent {
+  phase: string
+  copiedFiles: number
+  copiedBytes: number
+  skippedFiles: number
+}
+
+export type CloneProfileResult =
+  | {
+      ok: true
+      profile: Profile
+      copiedFiles: number
+      skippedFiles: number
+      copiedBytes: number
+    }
+  | { ok: false; error: string; criticalLocked?: boolean }
+
 export type AttachActionResult =
   | { ok: true; message: string }
   | { ok: false; error: string }
@@ -50,6 +67,7 @@ export interface Profile {
   allowedDomains: string[]
   sourceType: ProfileSourceType
   chromeProfileDir: string | null
+  clonedAt: string | null
   status: ProfileStatus
   createdAt: string
   lastUsedAt: string | null
@@ -372,6 +390,9 @@ export interface BrowserAgentApi {
     startManualLogin: (id: string, loginUrl?: string) => Promise<ManualLoginStartResult>
     discoverChrome: () => Promise<DiscoverChromeProfilesResult>
     addChrome: (chromeProfileDir: string, displayName?: string) => Promise<ProfileMutationResult>
+    cloneChrome: (chromeProfileDir: string, displayName?: string) => Promise<CloneProfileResult>
+    refreshClone: (id: string) => Promise<CloneProfileResult>
+    onCloneProgress: (callback: (event: CloneProgressEvent) => void) => () => void
     onStatusChanged: (callback: (event: ProfileStatusEvent) => void) => () => void
   }
   browser: {

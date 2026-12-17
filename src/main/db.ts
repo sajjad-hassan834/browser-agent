@@ -13,7 +13,8 @@ CREATE TABLE IF NOT EXISTS profiles (
   allowed_domains TEXT NOT NULL DEFAULT '[]',
   source_type TEXT NOT NULL DEFAULT 'app',
   chrome_user_data_dir TEXT,
-  chrome_profile_dir TEXT
+  chrome_profile_dir TEXT,
+  cloned_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS tasks (
@@ -83,6 +84,7 @@ export function initDatabase(dbPath: string): Database.Database {
   ensureColumn(db, 'profiles', 'source_type', "TEXT NOT NULL DEFAULT 'app'")
   ensureColumn(db, 'profiles', 'chrome_user_data_dir', 'TEXT')
   ensureColumn(db, 'profiles', 'chrome_profile_dir', 'TEXT')
+  ensureColumn(db, 'profiles', 'cloned_at', 'TEXT')
   ensureColumn(db, 'tasks', 'prompt_tokens', 'INTEGER')
   ensureColumn(db, 'tasks', 'completion_tokens', 'INTEGER')
   ensureColumn(db, 'tasks', 'attachments_json', 'TEXT')

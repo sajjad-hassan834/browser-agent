@@ -36,6 +36,7 @@ import {
   setProfileAllowlist,
   updateProfile
 } from './profiles'
+import { cloneChromeProfile, refreshClonedProfile } from './profileClone'
 import {
   clearApiKey,
   getSettings,
@@ -157,6 +158,25 @@ export function registerIpcHandlers(
       }
     }
   )
+
+  ipcMain.handle(
+    IPC_CHANNELS.PROFILES_CLONE_CHROME,
+    (_event, chromeProfileDir: unknown, displayName?: unknown) => {
+      const chrome = detectChromeInstallation()
+      return cloneChromeProfile(
+        db,
+        paths.profilesDir,
+        chrome.installed,
+        chromeProfileDir,
+        displayName
+      )
+    }
+  )
+
+  ipcMain.handle(IPC_CHANNELS.PROFILES_REFRESH_CLONE, (_event, id: unknown) => {
+    const isClosed = typeof id === 'string' && browserManager.getStatus(id) === 'closed'
+    return refreshClonedProfile(db, paths.profilesDir, id, isClosed)
+  })
 
   ipcMain.handle(IPC_CHANNELS.PROFILES_CHECK_LOGIN, (_event, id: unknown): Promise<ActionResult> => {
     if (typeof id !== 'string') {
