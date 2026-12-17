@@ -11,6 +11,7 @@ export const IPC_CHANNELS = {
   PROFILES_FOCUS: 'profiles:focus',
   PROFILES_SET_ALLOWLIST: 'profiles:setAllowlist',
   PROFILES_CHECK_LOGIN: 'profiles:checkLogin',
+  PROFILES_START_MANUAL_LOGIN: 'profiles:startManualLogin',
   PROFILES_STATUS_CHANGED: 'profiles:statusChanged',
   BROWSER_SNAPSHOT: 'browser:snapshot',
   BROWSER_GOTO: 'browser:goto',

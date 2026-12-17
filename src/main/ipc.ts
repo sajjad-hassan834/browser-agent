@@ -138,6 +138,19 @@ export function registerIpcHandlers(
     return browserManager.checkProfileLogin(id)
   })
 
+  ipcMain.handle(
+    IPC_CHANNELS.PROFILES_START_MANUAL_LOGIN,
+    (_event, id: unknown, loginUrl?: unknown) => {
+      if (typeof id !== 'string') {
+        return Promise.resolve({ ok: false, error: 'Profile ID is required.' })
+      }
+      return browserManager.startManualLogin(
+        id,
+        typeof loginUrl === 'string' ? loginUrl : undefined
+      )
+    }
+  )
+
   ipcMain.handle(IPC_CHANNELS.PROFILES_CLOSE, (_event, id: unknown): Promise<ActionResult> => {
     if (typeof id !== 'string') {
       return Promise.resolve({ ok: false, error: 'Profile ID is required.' })

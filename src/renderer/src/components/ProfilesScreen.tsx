@@ -41,6 +41,11 @@ const STATUS_DISPLAY: Record<
     dotClass: 'bg-amber-500 animate-pulse',
     badgeClass: 'bg-amber-50 text-amber-700'
   },
+  manual_login: {
+    label: 'Manual login',
+    dotClass: 'bg-amber-500 animate-pulse',
+    badgeClass: 'bg-amber-50 text-amber-800'
+  },
   error: {
     label: 'Error',
     dotClass: 'bg-red-500',
@@ -201,7 +206,7 @@ export function ProfilesScreen(): React.JSX.Element {
 
   function openManualLoginModal(profile: Profile): void {
     setLoginTarget(profile)
-    setLoginUrl('https://accounts.google.com')
+    setLoginUrl('https://accounts.google.com/')
     setLoginStatus(null)
   }
 
@@ -210,13 +215,13 @@ export function ProfilesScreen(): React.JSX.Element {
     setLoginBusy(true)
     setLoginStatus(null)
     try {
-      const res = await window.api.profiles.open(loginTarget.id, loginUrl)
+      const res = await window.api.profiles.startManualLogin(loginTarget.id, loginUrl)
       if (!res.ok) {
         setLoginStatus({ ok: false, text: res.error })
       } else {
         setLoginStatus({
           ok: true,
-          text: 'Chrome opened. Log in yourself, then click "Done — check login" below.'
+          text: res.message
         })
       }
     } finally {
@@ -235,7 +240,7 @@ export function ProfilesScreen(): React.JSX.Element {
       } else {
         setLoginStatus({
           ok: true,
-          text: 'Session persisted across close/reopen. You can close Chrome whenever ready.'
+          text: 'Session verified and persisted across close/reopen. You can close Chrome whenever ready.'
         })
       }
     } finally {
@@ -353,9 +358,11 @@ export function ProfilesScreen(): React.JSX.Element {
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
             {profiles.map((profile) => {
               const statusInfo = STATUS_DISPLAY[profile.status]
+              const isManualLogin = profile.status === 'manual_login'
               const isTransitioning =
                 profile.status === 'opening' ||
                 profile.status === 'closing' ||
+                isManualLogin ||
                 deletingId === profile.id
               const isOpen = profile.status === 'open'
 
@@ -396,6 +403,11 @@ export function ProfilesScreen(): React.JSX.Element {
                             : 'All allowed'}
                         </span>
                       </div>
+                      {isManualLogin && (
+                        <p className="mt-1.5 rounded-md bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800">
+                          Manual login open — finish signing in, then close that Chrome window.
+                        </p>
+                      )}
                     </div>
                   </div>
 
@@ -623,7 +635,10 @@ export function ProfilesScreen(): React.JSX.Element {
       )}
 
       {/* Manual Login Modal */}
-      {loginTarget && (
+      {loginTarget && (() => {
+        const liveLoginProfile = profiles.find((p) => p.id === loginTarget.id) ?? loginTarget
+        const manualOpen = liveLoginProfile.status === 'manual_login'
+        return (
         <div
           role="dialog"
           aria-modal="true"
@@ -632,11 +647,12 @@ export function ProfilesScreen(): React.JSX.Element {
         >
           <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
             <h2 id="login-modal-title" className="text-base font-semibold text-slate-900">
-              Log in manually — {loginTarget.name}
+              Log in manually — {liveLoginProfile.name}
             </h2>
             <p className="mt-1 text-xs text-slate-500">
-              Open Chrome to any website, sign in yourself (Browser Agent never types your passwords),
-              then verify that the session persists.
+              Opens your normal Google Chrome (without automation flags) on this profile so sites
+              like Google allow sign-in. Finish signing in, close that Chrome window, then click
+              &ldquo;I&apos;m done — check login&rdquo;.
             </p>
 
             <div className="mt-4 space-y-3">
@@ -646,12 +662,18 @@ export function ProfilesScreen(): React.JSX.Element {
                 </label>
                 <input
                   id="manual-login-url"
-                  type="url"
+                  type="text"
                   value={loginUrl}
                   onChange={(e) => setLoginUrl(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                 />
               </div>
+
+              {manualOpen && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+                  Manual login open — finish signing in, then close that Chrome window.
+                </div>
+              )}
 
               {loginStatus && (
                 <p
@@ -680,9 +702,9 @@ export function ProfilesScreen(): React.JSX.Element {
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    disabled={loginBusy}
+                    disabled={loginBusy || manualOpen}
                     onClick={() => void handleStartManualLogin()}
-                    className="cursor-pointer rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                    className="cursor-pointer rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     Open Chrome
                   </button>
@@ -692,14 +714,15 @@ export function ProfilesScreen(): React.JSX.Element {
                     onClick={() => void handleCheckManualLogin()}
                     className="cursor-pointer rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
                   >
-                    Done — check login
+                    I&apos;m done — check login
                   </button>
                 </div>
               </div>
             </div>
           </div>
         </div>
-      )}
+        )
+      })()}
 
       {/* Allowlist Modal */}
       {allowlistTarget && (

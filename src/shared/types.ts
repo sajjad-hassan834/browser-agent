@@ -12,7 +12,11 @@ export interface SetupStatus {
   chromePath: string | null
 }
 
-export type ProfileStatus = 'closed' | 'opening' | 'open' | 'closing' | 'error'
+export type ProfileStatus = 'closed' | 'opening' | 'open' | 'closing' | 'manual_login' | 'error'
+
+export type ManualLoginStartResult =
+  | { ok: true; closedAgentBrowserFirst?: boolean; message: string }
+  | { ok: false; error: string }
 
 export interface Profile {
   id: string
@@ -330,6 +334,7 @@ export interface BrowserAgentApi {
     close: (id: string) => Promise<ActionResult>
     focus: (id: string) => Promise<ActionResult>
     checkLogin: (id: string) => Promise<ActionResult>
+    startManualLogin: (id: string, loginUrl?: string) => Promise<ManualLoginStartResult>
     onStatusChanged: (callback: (event: ProfileStatusEvent) => void) => () => void
   }
   browser: {
