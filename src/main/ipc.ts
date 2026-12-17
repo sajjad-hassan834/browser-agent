@@ -29,7 +29,13 @@ import {
   pickAttachmentsDialog
 } from './downloads'
 import type { AppPaths } from './paths'
-import { createProfile, setProfileAllowlist, updateProfile } from './profiles'
+import {
+  addChromeProfile,
+  createProfile,
+  discoverChromeProfiles,
+  setProfileAllowlist,
+  updateProfile
+} from './profiles'
 import {
   clearApiKey,
   getSettings,
@@ -131,12 +137,46 @@ export function registerIpcHandlers(
     }
   )
 
+  ipcMain.handle(IPC_CHANNELS.PROFILES_DISCOVER_CHROME, () => {
+    const chrome = detectChromeInstallation()
+    return discoverChromeProfiles(db, chrome.installed)
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.PROFILES_ADD_CHROME,
+    (_event, chromeProfileDir: unknown, displayName?: unknown): ProfileMutationResult => {
+      const chrome = detectChromeInstallation()
+      const result = addChromeProfile(db, chrome.installed, chromeProfileDir, displayName)
+      if (!result.ok) return result
+      return {
+        ok: true,
+        profile: {
+          ...result.profile,
+          status: browserManager.getStatus(result.profile.id)
+        }
+      }
+    }
+  )
+
   ipcMain.handle(IPC_CHANNELS.PROFILES_CHECK_LOGIN, (_event, id: unknown): Promise<ActionResult> => {
     if (typeof id !== 'string') {
       return Promise.resolve({ ok: false, error: 'Profile ID is required.' })
     }
     return browserManager.checkProfileLogin(id)
   })
+
+  ipcMain.handle(
+    IPC_CHANNELS.PROFILES_START_MANUAL_LOGIN,
+    (_event, id: unknown, loginUrl?: unknown) => {
+      if (typeof id !== 'string') {
+        return Promise.resolve({ ok: false, error: 'Profile ID is required.' })
+      }
+      return browserManager.startManualLogin(
+        id,
+        typeof loginUrl === 'string' ? loginUrl : undefined
+      )
+    }
+  )
 
   ipcMain.handle(IPC_CHANNELS.PROFILES_CLOSE, (_event, id: unknown): Promise<ActionResult> => {
     if (typeof id !== 'string') {

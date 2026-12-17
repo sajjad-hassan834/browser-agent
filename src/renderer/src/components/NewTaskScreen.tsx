@@ -230,7 +230,9 @@ export function NewTaskScreen(): React.JSX.Element {
 
   let disabledHint: string | null = null
   if (!selectedProfile) disabledHint = 'Create and select a profile first.'
-  else if (!hasApiKey) disabledHint = 'Add your model API key in Settings first.'
+  else if (selectedProfile.status === 'manual_login') {
+    disabledHint = 'Manual login open — finish signing in, then close that Chrome window.'
+  } else if (!hasApiKey) disabledHint = 'Add your model API key in Settings first.'
   else if (!command.trim()) disabledHint = 'Describe a task to run.'
   else if (isActiveTask) disabledHint = 'A task is currently active.'
 
@@ -341,7 +343,8 @@ export function NewTaskScreen(): React.JSX.Element {
                     profiles.map((profile) => (
                       <option key={profile.id} value={profile.id}>
                         {profile.name}
-                        {profile.accountLabel ? ` (${profile.accountLabel})` : ''}
+                        {profile.accountLabel ? ` (${profile.accountLabel})` : ''} ·{' '}
+                        {profile.sourceType === 'chrome' ? 'Chrome profile' : 'App profile'}
                       </option>
                     ))
                   )}

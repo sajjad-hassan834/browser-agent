@@ -24,6 +24,11 @@ const api: BrowserAgentApi = {
     close: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.PROFILES_CLOSE, id),
     focus: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.PROFILES_FOCUS, id),
     checkLogin: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.PROFILES_CHECK_LOGIN, id),
+    startManualLogin: (id: string, loginUrl?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PROFILES_START_MANUAL_LOGIN, id, loginUrl),
+    discoverChrome: () => ipcRenderer.invoke(IPC_CHANNELS.PROFILES_DISCOVER_CHROME),
+    addChrome: (chromeProfileDir: string, displayName?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PROFILES_ADD_CHROME, chromeProfileDir, displayName),
     setAllowlist: (id: string, domains: string[]) =>
       ipcRenderer.invoke(IPC_CHANNELS.PROFILES_SET_ALLOWLIST, id, domains),
     onStatusChanged: (callback: (event: ProfileStatusEvent) => void) => {

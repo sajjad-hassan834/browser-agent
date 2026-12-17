@@ -152,13 +152,15 @@ export function SettingsScreen(): React.JSX.Element {
       setApiKeyInput('')
 
       const updateRes = await window.api.settings.update(currentSettingsPayload())
-      if (updateRes.ok) {
-        setSettings(updateRes.settings)
+      if (!updateRes.ok) {
+        setKeyMessage({ ok: false, text: `API key saved, but settings error: ${updateRes.error}` })
+        return
       }
+      applySettings(updateRes.settings)
 
       setKeyMessage({
         ok: true,
-        text: `API key saved securely (••••${keyRes.settings.apiKeyLast4 ?? ''}).`
+        text: `API key saved securely (••••${keyRes.settings.apiKeyLast4 ?? ''}) and model settings saved.`
       })
     } catch (err) {
       setKeyMessage({
@@ -224,6 +226,25 @@ export function SettingsScreen(): React.JSX.Element {
     }
   }
 
+  const isDirty = Boolean(
+    settings &&
+      (baseUrl.trim().replace(/\/+$/, '') !== settings.providerBaseUrl ||
+        modelName.trim() !== settings.modelName ||
+        strongerModelName.trim() !== settings.strongerModelName ||
+        Number(maxSteps) !== settings.maxSteps ||
+        Number(maxMinutes) !== settings.maxMinutes ||
+        Number(costCapUsd) !== settings.costCapUsd ||
+        Number(inputPrice) !== settings.inputPricePer1M ||
+        Number(outputPrice) !== settings.outputPricePer1M ||
+        approveSubmit !== settings.approveSubmit ||
+        approveDelete !== settings.approveDelete ||
+        approvePayment !== settings.approvePayment ||
+        approveUpload !== settings.approveUpload ||
+        enableNotifications !== settings.enableNotifications ||
+        developerMode !== settings.developerMode ||
+        apiKeyInput.trim().length > 0)
+  )
+
   return (
     <div className="h-full overflow-y-auto p-8">
       <div className="mx-auto max-w-3xl space-y-6">
@@ -239,11 +260,18 @@ export function SettingsScreen(): React.JSX.Element {
           <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold text-slate-900">Model</h2>
-              {settings?.hasApiKey && (
-                <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
-                  Key saved (••••{settings.apiKeyLast4})
-                </span>
-              )}
+              <div className="flex items-center gap-2">
+                {isDirty && (
+                  <span className="rounded-md bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">
+                    Unsaved changes
+                  </span>
+                )}
+                {settings?.hasApiKey && (
+                  <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
+                    Key saved (••••{settings.apiKeyLast4})
+                  </span>
+                )}
+              </div>
             </div>
 
             <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -253,7 +281,7 @@ export function SettingsScreen(): React.JSX.Element {
                 </label>
                 <input
                   id="model-base-url"
-                  type="url"
+                  type="text"
                   value={baseUrl}
                   onChange={(e) => setBaseUrl(e.target.value)}
                   placeholder="https://api.openai.com/v1"
@@ -595,13 +623,18 @@ export function SettingsScreen(): React.JSX.Element {
                 )}
               </div>
 
-              <button
-                type="submit"
-                disabled={savingSettings}
-                className="cursor-pointer rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {savingSettings ? 'Saving…' : 'Save settings'}
-              </button>
+              <div className="flex items-center gap-3">
+                {isDirty && (
+                  <span className="text-xs font-medium text-amber-700">Unsaved changes</span>
+                )}
+                <button
+                  type="submit"
+                  disabled={savingSettings}
+                  className="cursor-pointer rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {savingSettings ? 'Saving…' : 'Save settings'}
+                </button>
+              </div>
             </div>
           </section>
         </form>

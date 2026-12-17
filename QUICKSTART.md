@@ -27,7 +27,9 @@ When you open Browser Agent for the first time, a 4-step wizard walks you throug
 ## 3. Creating Profiles & Manual Login
 
 - Use **Profiles** to create separate, isolated Chrome sessions (for example: *Personal*, *Work*, *Storefront*).
-- Always log in manually the first time you open a profile. Browser Agent **never** types passwords or one-time codes for you.
+- Sign in once per profile using **Log in manually** (the key icon on the profile card). This launches your normal Google Chrome (without automation flags) so sites like Google allow sign-in. Finish signing in, close that Chrome window, and click **I'm done — check login**.
+- Once signed in, agent tasks automatically reuse that saved session. Browser Agent **never** types passwords or one-time codes for you.
+- If a site expires your session later or asks for CAPTCHA/2FA during a task, the agent pauses (`ask_user`) for you to complete it or sign in manually again.
 - Optionally, click the **Globe** icon on a profile card to restrict which domains that profile is allowed to visit without asking.
 
 ---

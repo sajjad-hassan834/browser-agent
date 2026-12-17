@@ -20,9 +20,10 @@ export function HelpScreen(): React.JSX.Element {
           <h2 className="text-sm font-semibold text-slate-900">1. Everyday Workflow</h2>
           <ol className="list-decimal space-y-1.5 pl-5 text-xs leading-relaxed">
             <li>
-              <strong>Profiles:</strong> Create a separate profile for each account (e.g. Work,
-              Personal). Open it once to log in manually, then close Chrome — your session stays
-              saved.
+              <strong>Profiles &amp; Manual Login:</strong> Create a separate profile for each
+              account (e.g. Work, Personal). Click <strong>Log in manually</strong> to open your
+              normal Google Chrome (without automation flags) so sites like Google allow sign-in.
+              Finish signing in, close that Chrome window, and the agent will reuse that session.
             </li>
             <li>
               <strong>New Task:</strong> Pick a profile, describe what you want in plain English,

@@ -641,6 +641,13 @@ export class AgentLoop {
       return { ok: false, error: 'Add your model API key in Settings first.' }
     }
 
+    if (this.browserManager.isManualLoginOpen(profileId)) {
+      return {
+        ok: false,
+        error: 'Manual login open — finish signing in, then close that Chrome window.'
+      }
+    }
+
     if (this.runningByProfile.has(profileId)) {
       return { ok: false, error: `A task is already running on "${profile.name}".` }
     }
@@ -1509,13 +1516,20 @@ export class AgentLoop {
           }
         }
 
-        // Detect Google / site automated browser block
+        // Detect Google / site automated browser block or session expiration
         const snapStr = typeof toolResultPayload.snapshot === 'string' ? toolResultPayload.snapshot : ''
         if (
           /browser or app may not be secure|couldn['’]t sign you in/i.test(snapStr)
         ) {
           toolResultPayload.siteBlockedNote =
-            'This site blocked automated sign-in ("browser or app may not be secure"). Do not retry login — call ask_user to let the user log in manually or use "Log in manually" on the profile.'
+            'Session expired — log in manually again. This site blocked automated sign-in ("browser or app may not be secure"). Do not retry login — call ask_user telling the user to use "Log in manually" on this profile in normal Chrome, or finish.'
+        } else if (
+          /session\s*(?:has\s*)?expired|logged\s*out|signed\s*out|please\s*sign\s*in\s*again/i.test(
+            snapStr
+          )
+        ) {
+          toolResultPayload.sessionExpiredNote =
+            'Session expired — log in manually again. Do not loop retrying credentials; call ask_user with options so the user can sign in.'
         }
 
         // Wait briefly for any triggered download after action tools
@@ -1750,6 +1764,11 @@ export class AgentLoop {
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unexpected agent loop error.'
       finalize('failed', msg)
+    } finally {
+      const activeProfileRow = getProfileRow(this.db, profileId)
+      if (activeProfileRow?.source_type === 'chrome') {
+        await this.browserManager.closeProfile(profileId).catch(() => {})
+      }
     }
   }
 

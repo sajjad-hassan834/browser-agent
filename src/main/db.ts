@@ -10,7 +10,10 @@ CREATE TABLE IF NOT EXISTS profiles (
   folder_name TEXT NOT NULL,
   created_at TEXT NOT NULL,
   last_used_at TEXT,
-  allowed_domains TEXT NOT NULL DEFAULT '[]'
+  allowed_domains TEXT NOT NULL DEFAULT '[]',
+  source_type TEXT NOT NULL DEFAULT 'app',
+  chrome_user_data_dir TEXT,
+  chrome_profile_dir TEXT
 );
 
 CREATE TABLE IF NOT EXISTS tasks (
@@ -77,6 +80,9 @@ export function initDatabase(dbPath: string): Database.Database {
 
   // Additive migrations for existing app.db from Steps 1-5
   ensureColumn(db, 'profiles', 'allowed_domains', "TEXT NOT NULL DEFAULT '[]'")
+  ensureColumn(db, 'profiles', 'source_type', "TEXT NOT NULL DEFAULT 'app'")
+  ensureColumn(db, 'profiles', 'chrome_user_data_dir', 'TEXT')
+  ensureColumn(db, 'profiles', 'chrome_profile_dir', 'TEXT')
   ensureColumn(db, 'tasks', 'prompt_tokens', 'INTEGER')
   ensureColumn(db, 'tasks', 'completion_tokens', 'INTEGER')
   ensureColumn(db, 'tasks', 'attachments_json', 'TEXT')

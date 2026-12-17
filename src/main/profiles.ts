@@ -1,8 +1,15 @@
 import type Database from 'better-sqlite3'
 import { randomUUID } from 'crypto'
-import { mkdirSync, rmSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'fs'
 import { resolve, sep } from 'path'
-import type { ActionResult, Profile, ProfileMutationResult, ProfileStatus } from '../shared/types'
+import type {
+  ActionResult,
+  ChromeDiscoveredProfile,
+  DiscoverChromeProfilesResult,
+  Profile,
+  ProfileMutationResult,
+  ProfileStatus
+} from '../shared/types'
 
 export interface ProfileRow {
   id: string
@@ -12,6 +19,9 @@ export interface ProfileRow {
   created_at: string
   last_used_at: string | null
   allowed_domains: string
+  source_type: string
+  chrome_user_data_dir: string | null
+  chrome_profile_dir: string | null
 }
 
 const MAX_NAME_LENGTH = 60
@@ -47,11 +57,14 @@ export function isDomainAllowed(
 }
 
 export function toProfile(row: ProfileRow, status: ProfileStatus = 'closed'): Profile {
+  const sourceType = row.source_type === 'chrome' ? 'chrome' : 'app'
   return {
     id: row.id,
     name: row.name,
     accountLabel: row.account_label,
     allowedDomains: parseAllowedDomains(row.allowed_domains),
+    sourceType,
+    chromeProfileDir: sourceType === 'chrome' ? row.chrome_profile_dir : null,
     status,
     createdAt: row.created_at,
     lastUsedAt: row.last_used_at
@@ -106,20 +119,19 @@ export function resolveProfileFolder(profilesDir: string, folderName: string): s
   return target
 }
 
+const PROFILE_SELECT_COLS =
+  'id, name, account_label, folder_name, created_at, last_used_at, allowed_domains, source_type, chrome_user_data_dir, chrome_profile_dir'
+
 export function listProfileRows(db: Database.Database): ProfileRow[] {
   return db
-    .prepare(
-      'SELECT id, name, account_label, folder_name, created_at, last_used_at, allowed_domains FROM profiles ORDER BY created_at ASC'
-    )
+    .prepare(`SELECT ${PROFILE_SELECT_COLS} FROM profiles ORDER BY created_at ASC`)
     .all() as ProfileRow[]
 }
 
 export function getProfileRow(db: Database.Database, id: string): ProfileRow | undefined {
   if (typeof id !== 'string' || !id) return undefined
   return db
-    .prepare(
-      'SELECT id, name, account_label, folder_name, created_at, last_used_at, allowed_domains FROM profiles WHERE id = ?'
-    )
+    .prepare(`SELECT ${PROFILE_SELECT_COLS} FROM profiles WHERE id = ?`)
     .get(id) as ProfileRow | undefined
 }
 
@@ -180,6 +192,169 @@ export function createProfile(
       name: parsed.name,
       accountLabel: parsed.accountLabel,
       allowedDomains: [],
+      sourceType: 'app',
+      chromeProfileDir: null,
+      status: 'closed',
+      createdAt,
+      lastUsedAt: null
+    }
+  }
+}
+
+export function getChromeUserDataDir(): string | null {
+  const override = process.env.BROWSER_AGENT_CHROME_USER_DATA
+  if (override && override.trim()) {
+    return resolve(override.trim())
+  }
+  if (process.env.LOCALAPPDATA) {
+    return resolve(process.env.LOCALAPPDATA, 'Google/Chrome/User Data')
+  }
+  return null
+}
+
+function intToHexColor(val: unknown): string | null {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return null
+  const rgb = (val >>> 0) & 0xffffff
+  return `#${rgb.toString(16).padStart(6, '0')}`
+}
+
+export function discoverChromeProfiles(
+  db: Database.Database,
+  chromeInstalled: boolean
+): DiscoverChromeProfilesResult {
+  const userDataDir = getChromeUserDataDir()
+  if (!chromeInstalled && !process.env.BROWSER_AGENT_CHROME_USER_DATA) {
+    return {
+      ok: false,
+      error: 'Google Chrome was not found on this PC. Install Chrome and try again.'
+    }
+  }
+  if (!userDataDir || !existsSync(userDataDir)) {
+    return {
+      ok: false,
+      error: 'No Chrome User Data folder was found on this PC.'
+    }
+  }
+
+  const localStatePath = resolve(userDataDir, 'Local State')
+  if (!existsSync(localStatePath)) {
+    return {
+      ok: false,
+      error: 'Chrome Local State file was not found. Open Chrome once first, then try again.'
+    }
+  }
+
+  let parsed: { profile?: { info_cache?: Record<string, Record<string, unknown>> } }
+  try {
+    parsed = JSON.parse(readFileSync(localStatePath, 'utf8'))
+  } catch {
+    return { ok: false, error: 'Could not read Chrome Local State file.' }
+  }
+
+  const infoCache = parsed?.profile?.info_cache
+  if (!infoCache || typeof infoCache !== 'object') {
+    return { ok: false, error: 'No Chrome profiles were found in Local State.' }
+  }
+
+  const addedRows = db
+    .prepare("SELECT chrome_profile_dir FROM profiles WHERE source_type = 'chrome'")
+    .all() as Array<{ chrome_profile_dir: string | null }>
+  const addedSet = new Set(addedRows.map((r) => r.chrome_profile_dir).filter(Boolean))
+
+  const profiles: ChromeDiscoveredProfile[] = []
+  for (const [folder, meta] of Object.entries(infoCache)) {
+    if (!folder || folder.includes('..') || folder.includes('/') || folder.includes('\\')) continue
+    const folderPath = resolve(userDataDir, folder)
+    if (!existsSync(folderPath)) continue
+    const rawName = typeof meta?.name === 'string' && meta.name.trim() ? meta.name.trim() : folder
+    const rawUser =
+      typeof meta?.user_name === 'string' && meta.user_name.trim()
+        ? meta.user_name.trim()
+        : typeof meta?.gaia_name === 'string' && meta.gaia_name.trim()
+          ? meta.gaia_name.trim()
+          : null
+    const avatarColor =
+      intToHexColor(meta?.profile_highlight_color) ?? intToHexColor(meta?.default_avatar_fill_color)
+
+    profiles.push({
+      folder,
+      name: rawName,
+      userName: rawUser,
+      avatarColor,
+      alreadyAdded: addedSet.has(folder)
+    })
+  }
+
+  if (profiles.length === 0) {
+    return { ok: false, error: 'No existing Chrome profile folders were found.' }
+  }
+
+  return { ok: true, userDataDir, profiles }
+}
+
+export function addChromeProfile(
+  db: Database.Database,
+  chromeInstalled: boolean,
+  rawChromeProfileDir: unknown,
+  rawDisplayName?: unknown
+): ProfileMutationResult {
+  if (typeof rawChromeProfileDir !== 'string' || !rawChromeProfileDir.trim()) {
+    return { ok: false, error: 'Select a Chrome profile first.' }
+  }
+  const chromeProfileDir = rawChromeProfileDir.trim()
+
+  const discovered = discoverChromeProfiles(db, chromeInstalled)
+  if (!discovered.ok) return discovered
+
+  const match = discovered.profiles.find((p) => p.folder === chromeProfileDir)
+  if (!match) {
+    return {
+      ok: false,
+      error: `Chrome profile folder "${chromeProfileDir}" was not found or may have been renamed.`
+    }
+  }
+  if (match.alreadyAdded) {
+    return { ok: false, error: `Chrome profile "${match.name}" (${chromeProfileDir}) is already added.` }
+  }
+
+  const desiredName =
+    typeof rawDisplayName === 'string' && rawDisplayName.trim() ? rawDisplayName.trim() : match.name
+  const parsed = validateProfileInput(desiredName, match.userName ?? undefined)
+  if (!parsed.ok) return parsed
+
+  const duplicateName = db
+    .prepare('SELECT id FROM profiles WHERE LOWER(name) = LOWER(?)')
+    .get(parsed.name) as { id: string } | undefined
+  if (duplicateName) {
+    return {
+      ok: false,
+      error: `A profile named "${parsed.name}" already exists. Choose a different display name.`
+    }
+  }
+
+  const id = randomUUID()
+  const createdAt = new Date().toISOString()
+
+  try {
+    db.prepare(
+      "INSERT INTO profiles (id, name, account_label, folder_name, created_at, last_used_at, allowed_domains, source_type, chrome_user_data_dir, chrome_profile_dir) VALUES (?, ?, ?, ?, ?, NULL, '[]', 'chrome', ?, ?)"
+    ).run(id, parsed.name, parsed.accountLabel, chromeProfileDir, createdAt, discovered.userDataDir, chromeProfileDir)
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? `Failed to add Chrome profile: ${err.message}` : 'Failed to add Chrome profile.'
+    }
+  }
+
+  return {
+    ok: true,
+    profile: {
+      id,
+      name: parsed.name,
+      accountLabel: parsed.accountLabel,
+      allowedDomains: [],
+      sourceType: 'chrome',
+      chromeProfileDir,
       status: 'closed',
       createdAt,
       lastUsedAt: null
@@ -292,6 +467,12 @@ export function deleteProfileData(
   const existing = getProfileRow(db, id)
   if (!existing) {
     return { ok: false, error: 'Profile not found.' }
+  }
+
+  // Existing Chrome profiles: remove only from app DB — never touch Chrome's User Data folder
+  if (existing.source_type === 'chrome') {
+    db.prepare('DELETE FROM profiles WHERE id = ?').run(id)
+    return { ok: true }
   }
 
   const profileFolder = resolveProfileFolder(profilesDir, existing.folder_name)
