@@ -282,10 +282,16 @@ export async function testModelConnection(db: Database.Database): Promise<TestCo
     })
 
     if (res.status === 401 || res.status === 403) {
-      return { ok: false, error: `Authentication failed (HTTP ${res.status}): invalid API key.` }
+      return {
+        ok: false,
+        error: `Authentication failed at ${settings.providerBaseUrl} (HTTP ${res.status}): invalid API key.`
+      }
     }
     if (!res.ok) {
-      return { ok: false, error: `Provider returned HTTP ${res.status}.` }
+      return {
+        ok: false,
+        error: `Provider at ${settings.providerBaseUrl} returned HTTP ${res.status}.`
+      }
     }
 
     let modelFound: boolean | null = null
@@ -300,18 +306,18 @@ export async function testModelConnection(db: Database.Database): Promise<TestCo
 
     const message =
       modelFound === true
-        ? `Connected. Model "${settings.modelName}" is available.`
+        ? `Connected to ${settings.providerBaseUrl}. Model "${settings.modelName}" is available.`
         : modelFound === false
-          ? `Connected, but "${settings.modelName}" was not found in /models.`
-          : 'Connected to provider.'
+          ? `Connected to ${settings.providerBaseUrl}, but "${settings.modelName}" was not found in /models.`
+          : `Connected to ${settings.providerBaseUrl}.`
 
     return { ok: true, modelFound, message }
   } catch (err) {
     if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
-      return { ok: false, error: 'Connection timed out after 15s.' }
+      return { ok: false, error: `Connection to ${settings.providerBaseUrl} timed out after 15s.` }
     }
     const rawMsg = err instanceof Error ? err.message : 'Network error.'
     const sanitized = rawMsg.split(apiKey).join('[REDACTED]')
-    return { ok: false, error: sanitized }
+    return { ok: false, error: `${settings.providerBaseUrl}: ${sanitized}` }
   }
 }

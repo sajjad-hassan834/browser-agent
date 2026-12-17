@@ -110,10 +110,8 @@ export function FirstRunWizard({
     setModelBusy(true)
     setModelMsg(null)
     try {
-      if (apiKey.trim() || !keySaved) {
-        const saved = await handleSaveModelAndKey()
-        if (!saved) return
-      }
+      const saved = await handleSaveModelAndKey()
+      if (!saved) return
       const res = await window.api.settings.testConnection()
       setModelMsg({ ok: res.ok, text: res.ok ? res.message : res.error })
     } finally {
