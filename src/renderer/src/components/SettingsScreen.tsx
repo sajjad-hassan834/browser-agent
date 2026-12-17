@@ -9,6 +9,7 @@ export function SettingsScreen(): React.JSX.Element {
   const [settings, setSettings] = useState<AppSettings | null>(null)
   const [baseUrl, setBaseUrl] = useState('')
   const [modelName, setModelName] = useState('')
+  const [strongerModelName, setStrongerModelName] = useState('')
   const [maxSteps, setMaxSteps] = useState('25')
   const [maxMinutes, setMaxMinutes] = useState('5')
   const [costCapUsd, setCostCapUsd] = useState('0.20')
@@ -19,6 +20,7 @@ export function SettingsScreen(): React.JSX.Element {
   const [approvePayment, setApprovePayment] = useState(true)
   const [approveUpload, setApproveUpload] = useState(true)
   const [enableNotifications, setEnableNotifications] = useState(true)
+  const [developerMode, setDeveloperMode] = useState(false)
 
   const [apiKeyInput, setApiKeyInput] = useState('')
   const [savingSettings, setSavingSettings] = useState(false)
@@ -33,6 +35,7 @@ export function SettingsScreen(): React.JSX.Element {
     setSettings(s)
     setBaseUrl(s.providerBaseUrl)
     setModelName(s.modelName)
+    setStrongerModelName(s.strongerModelName)
     setMaxSteps(String(s.maxSteps))
     setMaxMinutes(String(s.maxMinutes))
     setCostCapUsd(String(s.costCapUsd))
@@ -43,6 +46,7 @@ export function SettingsScreen(): React.JSX.Element {
     setApprovePayment(s.approvePayment)
     setApproveUpload(s.approveUpload)
     setEnableNotifications(s.enableNotifications)
+    setDeveloperMode(s.developerMode)
   }
 
   useEffect(() => {
@@ -96,6 +100,7 @@ export function SettingsScreen(): React.JSX.Element {
       const res = await window.api.settings.update({
         providerBaseUrl: baseUrl,
         modelName,
+        strongerModelName,
         maxSteps: Number(maxSteps),
         maxMinutes: Number(maxMinutes),
         costCapUsd: Number(costCapUsd),
@@ -105,7 +110,8 @@ export function SettingsScreen(): React.JSX.Element {
         approveDelete,
         approvePayment,
         approveUpload,
-        enableNotifications
+        enableNotifications,
+        developerMode
       })
 
       if (!res.ok) {
@@ -239,6 +245,23 @@ export function SettingsScreen(): React.JSX.Element {
                   value={modelName}
                   onChange={(e) => setModelName(e.target.value)}
                   placeholder="gpt-6-luna"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label
+                  htmlFor="stronger-model-name"
+                  className="block text-xs font-medium text-slate-600"
+                >
+                  Stronger Escalation Model <span className="text-slate-400">(optional)</span>
+                </label>
+                <input
+                  id="stronger-model-name"
+                  type="text"
+                  value={strongerModelName}
+                  onChange={(e) => setStrongerModelName(e.target.value)}
+                  placeholder="Used in Best mode or after 2 failed/repeated steps"
                   className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
                 />
               </div>
@@ -503,6 +526,25 @@ export function SettingsScreen(): React.JSX.Element {
                     <p className="text-xs text-slate-500">
                       Notify when waiting for approval, user input, or task completion while the app
                       is unfocused.
+                    </p>
+                  </div>
+                </label>
+              </div>
+
+              <div className="border-t border-slate-100 pt-3">
+                <label className="flex items-start gap-3 text-sm">
+                  <input
+                    id="developer-mode"
+                    type="checkbox"
+                    checked={developerMode}
+                    onChange={(e) => setDeveloperMode(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+                  />
+                  <div>
+                    <div className="font-medium text-slate-800">Developer mode</div>
+                    <p className="text-xs text-slate-500">
+                      Show the Manual Browser Test panel on the New Task screen for low-level tool
+                      testing.
                     </p>
                   </div>
                 </label>

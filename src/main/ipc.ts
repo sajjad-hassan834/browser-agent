@@ -118,11 +118,24 @@ export function registerIpcHandlers(
     return browserManager.deleteProfile(id)
   })
 
-  ipcMain.handle(IPC_CHANNELS.PROFILES_OPEN, (_event, id: unknown): Promise<ActionResult> => {
+  ipcMain.handle(
+    IPC_CHANNELS.PROFILES_OPEN,
+    (_event, id: unknown, initialUrl?: unknown): Promise<ActionResult> => {
+      if (typeof id !== 'string') {
+        return Promise.resolve({ ok: false, error: 'Profile ID is required.' })
+      }
+      return browserManager.openProfile(
+        id,
+        typeof initialUrl === 'string' ? initialUrl : undefined
+      )
+    }
+  )
+
+  ipcMain.handle(IPC_CHANNELS.PROFILES_CHECK_LOGIN, (_event, id: unknown): Promise<ActionResult> => {
     if (typeof id !== 'string') {
       return Promise.resolve({ ok: false, error: 'Profile ID is required.' })
     }
-    return browserManager.openProfile(id)
+    return browserManager.checkProfileLogin(id)
   })
 
   ipcMain.handle(IPC_CHANNELS.PROFILES_CLOSE, (_event, id: unknown): Promise<ActionResult> => {
@@ -244,8 +257,14 @@ export function registerIpcHandlers(
   // Agent & Tasks
   ipcMain.handle(
     IPC_CHANNELS.AGENT_RUN_TASK,
-    (_event, profileId: unknown, goal: unknown, attachmentTokens?: unknown): RunTaskResult => {
-      return agentLoop.runTask(profileId, goal, attachmentTokens)
+    (
+      _event,
+      profileId: unknown,
+      goal: unknown,
+      attachmentTokens?: unknown,
+      costMode?: unknown
+    ): RunTaskResult => {
+      return agentLoop.runTask(profileId, goal, attachmentTokens, costMode)
     }
   )
 

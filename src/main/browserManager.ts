@@ -249,7 +249,7 @@ export class BrowserManager {
     }
   }
 
-  async openProfile(profileId: string): Promise<ActionResult> {
+  async openProfile(profileId: string, initialUrl?: string): Promise<ActionResult> {
     if (typeof profileId !== 'string' || !profileId) {
       return { ok: false, error: 'Profile ID is required.' }
     }
@@ -304,10 +304,15 @@ export class BrowserManager {
         viewport: null,
         acceptDownloads: true,
         downloadsPath,
+        chromiumSandbox: true,
+        ignoreDefaultArgs: ['--enable-automation', '--no-sandbox'],
         args: ['--no-first-run', '--no-default-browser-check']
       })
 
       const initialPage = context.pages()[0] ?? (await context.newPage())
+      if (initialUrl && /^https?:\/\//i.test(initialUrl.trim())) {
+        await initialPage.goto(initialUrl.trim(), { waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {})
+      }
       const openedAt = new Date().toISOString()
       const entry: OpenContextEntry = {
         context,
@@ -348,6 +353,27 @@ export class BrowserManager {
       this.setStatus(profileId, 'error')
       return { ok: false, error: formatLaunchError(err) }
     }
+  }
+
+  async checkProfileLogin(profileId: string): Promise<ActionResult> {
+    if (typeof profileId !== 'string' || !profileId) {
+      return { ok: false, error: 'Profile ID is required.' }
+    }
+    const row = getProfileRow(this.db, profileId)
+    if (!row) {
+      return { ok: false, error: 'Profile not found.' }
+    }
+    const profileFolder = resolveProfileFolder(this.paths.profilesDir, row.folder_name)
+    if (!profileFolder || !existsSync(profileFolder)) {
+      return { ok: false, error: 'Profile folder does not exist on disk.' }
+    }
+    if (this.openContexts.has(profileId)) {
+      const closeRes = await this.closeProfile(profileId)
+      if (!closeRes.ok) return closeRes
+    }
+    const reopenRes = await this.openProfile(profileId)
+    if (!reopenRes.ok) return reopenRes
+    return { ok: true }
   }
 
   async closeProfile(profileId: string): Promise<ActionResult> {

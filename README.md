@@ -2,7 +2,7 @@
 
 A personal Windows desktop application that opens separate persistent Chrome profiles and performs browser automation tasks from natural-language commands.
 
-> **Current status:** Step 7 — Windows packaging (NSIS installer + portable build), first-run setup wizard, and client quick-start guide (`QUICKSTART.md`).
+> **Current status:** Step 8 — Token compaction, manual login flow, `ask_user` options, live browser view, rate-limit handling, stronger-model escalation, planner pass, and developer-mode toggle.
 
 ## Stack
 
@@ -34,6 +34,14 @@ npm run dev
 - `npm run package` — Build and package Windows NSIS installer + portable `.exe` to `dist/`
 - `npm run package:installer` — Build and package NSIS installer only
 - `npm run package:portable` — Build and package portable `.exe` only
+
+## Real-Use Improvements (Step 8)
+
+- **Token Reduction:** Conversation history compaction keeps only the latest snapshot/tool output in full and replaces older snapshots with one-line summaries. Snapshot pruning caps elements (80), headings (12), and text (1,500 chars), deduplicates repeated links, and caps model output (`max_tokens: 450`, `reasoning_effort: 'low'` with automatic fallback).
+- **Cost Modes:** **Economy**, **Balanced**, and **Best** control snapshot character budgets, step/output limits, and stronger-model escalation.
+- **Manual Login & Profile Matching:** Profiles have a **Log in manually** flow (opens Chrome to a target URL, then **Done — check login** verifies persistence across close/reopen). Naming a different profile in a command prompts with one-tap options before running.
+- **Ask with Options & Live Browser View:** `ask_user` supports 2–4 clickable option buttons alongside free-text input. The Activity panel displays live URL, page title, screenshot preview, and per-step token counts.
+- **Rate Limits, Escalation & Developer Mode:** HTTP `429` stops immediately with reset-time info and a **Retry later** button; repeated failures/loops trigger automatic escalation to the configured **Stronger Escalation Model**; complex tasks run a short planner pass; the **Manual browser test** panel is hidden behind **Settings → Developer mode** (off by default).
 
 ## Packaging, Updates & SmartScreen (Step 7)
 

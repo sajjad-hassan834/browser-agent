@@ -33,9 +33,9 @@ export async function collectPageSnapshot(
   page: Page
 ): Promise<PageSnapshot> {
   const evaluated = await page.evaluate(() => {
-    const MAX_ELEMENTS = 120
-    const MAX_HEADINGS = 15
-    const MAX_TEXT_CHARS = 4000
+    const MAX_ELEMENTS = 80
+    const MAX_HEADINGS = 12
+    const MAX_TEXT_CHARS = 1500
 
     for (const old of document.querySelectorAll('[data-ba-ref]')) {
       old.removeAttribute('data-ba-ref')
@@ -104,6 +104,7 @@ export async function collectPageSnapshot(
 
     const rawCandidates: RawCandidate[] = []
     const seenElements = new Set<Element>()
+    const seenLinks = new Set<string>()
 
     for (const el of document.querySelectorAll(selector)) {
       if (seenElements.has(el)) continue
@@ -152,7 +153,16 @@ export async function collectPageSnapshot(
         ariaLabel ||
         labelText ||
         (tag === 'input' || tag === 'textarea' || tag === 'select' ? placeholder || titleAttr || '' : innerText || titleAttr || '')
-      ).slice(0, 140)
+      ).slice(0, 80)
+
+      if (role === 'link' && !name) {
+        continue
+      }
+      if (role === 'link' && name) {
+        const linkKey = `${role}:${name.toLowerCase()}`
+        if (seenLinks.has(linkKey)) continue
+        seenLinks.add(linkKey)
+      }
 
       let value: string | undefined
       if (tag === 'input') {
