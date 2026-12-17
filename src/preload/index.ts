@@ -19,9 +19,11 @@ const api: BrowserAgentApi = {
     update: (id: string, name: string, accountLabel?: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.PROFILES_UPDATE, id, name, accountLabel),
     delete: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.PROFILES_DELETE, id),
-    open: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.PROFILES_OPEN, id),
+    open: (id: string, initialUrl?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PROFILES_OPEN, id, initialUrl),
     close: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.PROFILES_CLOSE, id),
     focus: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.PROFILES_FOCUS, id),
+    checkLogin: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.PROFILES_CHECK_LOGIN, id),
     setAllowlist: (id: string, domains: string[]) =>
       ipcRenderer.invoke(IPC_CHANNELS.PROFILES_SET_ALLOWLIST, id, domains),
     onStatusChanged: (callback: (event: ProfileStatusEvent) => void) => {
@@ -66,8 +68,12 @@ const api: BrowserAgentApi = {
     testConnection: () => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_TEST_CONNECTION)
   },
   agent: {
-    runTask: (profileId: string, goal: string, attachmentTokens?: string[]) =>
-      ipcRenderer.invoke(IPC_CHANNELS.AGENT_RUN_TASK, profileId, goal, attachmentTokens),
+    runTask: (
+      profileId: string,
+      goal: string,
+      attachmentTokens?: string[],
+      costMode?: import('../shared/types').CostMode
+    ) => ipcRenderer.invoke(IPC_CHANNELS.AGENT_RUN_TASK, profileId, goal, attachmentTokens, costMode),
     retryTask: (taskId: string) => ipcRenderer.invoke(IPC_CHANNELS.AGENT_RETRY_TASK, taskId),
     stopTask: (taskId: string) => ipcRenderer.invoke(IPC_CHANNELS.AGENT_STOP_TASK, taskId),
     pauseTask: (taskId: string) => ipcRenderer.invoke(IPC_CHANNELS.AGENT_PAUSE_TASK, taskId),

@@ -104,6 +104,7 @@ export type ScreenshotResult =
 export interface AppSettings {
   providerBaseUrl: string
   modelName: string
+  strongerModelName: string
   maxSteps: number
   maxMinutes: number
   costCapUsd: number
@@ -114,6 +115,7 @@ export interface AppSettings {
   approvePayment: boolean
   approveUpload: boolean
   enableNotifications: boolean
+  developerMode: boolean
   hasApiKey: boolean
   apiKeyLast4: string | null
 }
@@ -121,6 +123,7 @@ export interface AppSettings {
 export interface SettingsUpdateInput {
   providerBaseUrl: string
   modelName: string
+  strongerModelName?: string
   maxSteps: number
   maxMinutes: number
   costCapUsd: number
@@ -131,6 +134,7 @@ export interface SettingsUpdateInput {
   approvePayment?: boolean
   approveUpload?: boolean
   enableNotifications?: boolean
+  developerMode?: boolean
 }
 
 export type SettingsMutationResult =
@@ -228,14 +232,18 @@ export interface ActiveTaskState {
     detail: string
     ok: boolean
     durationMs: number
+    tokens?: number
   }>
   promptTokens: number
   completionTokens: number
   costUsd: number
   costEstimated: boolean
+  currentUrl?: string
+  currentTitle?: string
   latestScreenshotUrl?: string
   pendingApproval?: ApprovalRequest
   pendingQuestion?: string
+  pendingOptions?: string[]
   result?: string
   durationMs?: number
 }
@@ -259,8 +267,12 @@ export type TaskEvent =
       durationMs: number
       promptTokens: number
       completionTokens: number
+      stepPromptTokens?: number
+      stepCompletionTokens?: number
       costUsd: number
       costEstimated: boolean
+      url?: string
+      title?: string
       screenshotPreviewDataUrl?: string
       createdAt: string
     }
@@ -273,6 +285,7 @@ export type TaskEvent =
       type: 'needs_user'
       taskId: string
       question: string
+      options?: string[]
     }
   | {
       type: 'paused'
@@ -313,9 +326,10 @@ export interface BrowserAgentApi {
     update: (id: string, name: string, accountLabel?: string) => Promise<ProfileMutationResult>
     setAllowlist: (id: string, domains: string[]) => Promise<ProfileMutationResult>
     delete: (id: string) => Promise<ActionResult>
-    open: (id: string) => Promise<ActionResult>
+    open: (id: string, initialUrl?: string) => Promise<ActionResult>
     close: (id: string) => Promise<ActionResult>
     focus: (id: string) => Promise<ActionResult>
+    checkLogin: (id: string) => Promise<ActionResult>
     onStatusChanged: (callback: (event: ProfileStatusEvent) => void) => () => void
   }
   browser: {
@@ -351,7 +365,8 @@ export interface BrowserAgentApi {
     runTask: (
       profileId: string,
       goal: string,
-      attachmentTokens?: string[]
+      attachmentTokens?: string[],
+      costMode?: CostMode
     ) => Promise<RunTaskResult>
     retryTask: (taskId: string) => Promise<RunTaskResult>
     stopTask: (taskId: string) => Promise<ActionResult>

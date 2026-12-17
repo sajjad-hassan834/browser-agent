@@ -4,10 +4,12 @@ import {
   AlertCircle,
   CheckCircle2,
   ExternalLink,
+  Globe,
   HelpCircle,
   Paperclip,
   Pause,
   Play,
+  RotateCcw,
   ShieldAlert,
   Square,
   X,
@@ -24,14 +26,14 @@ import type {
 import { ManualBrowserTestPanel } from './ManualBrowserTestPanel'
 
 const COST_MODES: Array<{ id: CostMode; label: string; description: string }> = [
-  { id: 'economy', label: 'Economy', description: 'Lower cost, faster model' },
-  { id: 'balanced', label: 'Balanced', description: 'Default accuracy & cost' },
-  { id: 'best', label: 'Best', description: 'Highest reasoning capability' }
+  { id: 'economy', label: 'Economy', description: 'Compact snapshot, max 15 steps' },
+  { id: 'balanced', label: 'Balanced', description: 'Standard snapshot & configured model' },
+  { id: 'best', label: 'Best', description: 'Larger snapshot & stronger model' }
 ]
 
 const EXAMPLE_COMMANDS = [
   'Open Gmail, find the latest invoice from AWS, and download the PDF.',
-  'Go to LinkedIn, check unread messages, and summarize who reached out.',
+  'Go to Wikipedia, search for Lahore, and tell me the population figure mentioned on the page.',
   'Open GitHub notifications and list pull requests waiting for my review.'
 ]
 
@@ -51,6 +53,8 @@ export function NewTaskScreen(): React.JSX.Element {
   const [profiles, setProfiles] = useState<Profile[]>([])
   const [selectedProfileId, setSelectedProfileId] = useState('')
   const [hasApiKey, setHasApiKey] = useState(false)
+  const [costCapUsd, setCostCapUsd] = useState(0.2)
+  const [developerMode, setDeveloperMode] = useState(false)
   const [runError, setRunError] = useState<string | null>(null)
   const [timeline, setTimeline] = useState<ActiveTaskState | null>(null)
   const [decisionBusy, setDecisionBusy] = useState(false)
@@ -75,7 +79,11 @@ export function NewTaskScreen(): React.JSX.Element {
     window.api.settings
       .get()
       .then((s) => {
-        if (active) setHasApiKey(s.hasApiKey)
+        if (active) {
+          setHasApiKey(s.hasApiKey)
+          setCostCapUsd(s.costCapUsd)
+          setDeveloperMode(s.developerMode)
+        }
       })
       .catch(() => {})
 
@@ -121,6 +129,10 @@ export function NewTaskScreen(): React.JSX.Element {
       } else if (event.type === 'step') {
         setTimeline((prev) => {
           if (!prev || prev.taskId !== event.taskId) return prev
+          const stepTokens =
+            event.stepPromptTokens !== undefined && event.stepCompletionTokens !== undefined
+              ? event.stepPromptTokens + event.stepCompletionTokens
+              : undefined
           return {
             ...prev,
             steps: [
@@ -130,13 +142,16 @@ export function NewTaskScreen(): React.JSX.Element {
                 tool: event.tool,
                 detail: event.detail,
                 ok: event.ok,
-                durationMs: event.durationMs
+                durationMs: event.durationMs,
+                tokens: stepTokens
               }
             ],
             promptTokens: event.promptTokens,
             completionTokens: event.completionTokens,
             costUsd: event.costUsd,
             costEstimated: event.costEstimated,
+            currentUrl: event.url ?? prev.currentUrl,
+            currentTitle: event.title ?? prev.currentTitle,
             latestScreenshotUrl: event.screenshotPreviewDataUrl ?? prev.latestScreenshotUrl
           }
         })
@@ -152,7 +167,12 @@ export function NewTaskScreen(): React.JSX.Element {
         setUserAnswer('')
         setTimeline((prev) =>
           prev && prev.taskId === event.taskId
-            ? { ...prev, status: 'needs_user', pendingQuestion: event.question }
+            ? {
+                ...prev,
+                status: 'needs_user',
+                pendingQuestion: event.question,
+                pendingOptions: event.options
+              }
             : prev
         )
       } else if (event.type === 'paused') {
@@ -168,7 +188,8 @@ export function NewTaskScreen(): React.JSX.Element {
                 ...prev,
                 status: 'running',
                 pendingApproval: undefined,
-                pendingQuestion: undefined
+                pendingQuestion: undefined,
+                pendingOptions: undefined
               }
             : prev
         )
@@ -186,7 +207,8 @@ export function NewTaskScreen(): React.JSX.Element {
             completionTokens: event.completionTokens,
             durationMs: event.durationMs,
             pendingApproval: undefined,
-            pendingQuestion: undefined
+            pendingQuestion: undefined,
+            pendingOptions: undefined
           }
         })
       }
@@ -213,12 +235,13 @@ export function NewTaskScreen(): React.JSX.Element {
   else if (isActiveTask) disabledHint = 'A task is currently active.'
 
   const canRun = disabledHint === null
+  const lowCostCapWarning = costCapUsd <= 0.05
 
   async function handleRun(): Promise<void> {
     if (!canRun || !selectedProfile) return
     setRunError(null)
     const tokens = attachments.map((a) => a.token)
-    const res = await window.api.agent.runTask(selectedProfile.id, command, tokens)
+    const res = await window.api.agent.runTask(selectedProfile.id, command, tokens, costMode)
     if (!res.ok) {
       setRunError(res.error)
     } else {
@@ -260,10 +283,15 @@ export function NewTaskScreen(): React.JSX.Element {
     await window.api.agent.resolveApproval(timeline.taskId, decision)
   }
 
-  async function handleAnswerUser(): Promise<void> {
+  async function handleAnswerUser(chosenOption?: string): Promise<void> {
     if (!timeline || decisionBusy) return
     setDecisionBusy(true)
-    await window.api.agent.answerUser(timeline.taskId, userAnswer)
+    await window.api.agent.answerUser(timeline.taskId, chosenOption ?? userAnswer)
+  }
+
+  async function handleRetryTask(): Promise<void> {
+    if (!timeline || isActiveTask) return
+    await window.api.agent.retryTask(timeline.taskId)
   }
 
   async function handleBringChromeToFront(): Promise<void> {
@@ -283,25 +311,11 @@ export function NewTaskScreen(): React.JSX.Element {
           <div>
             <h1 className="text-xl font-semibold tracking-tight text-slate-900">New Task</h1>
             <p className="mt-1 text-sm text-slate-500">
-              Describe what you want the browser agent to do in natural language.
+              Choose a Chrome profile, describe what you want done, and click Run.
             </p>
           </div>
 
           <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-            <div>
-              <label htmlFor="task-command" className="block text-xs font-medium text-slate-700">
-                Task Instructions
-              </label>
-              <textarea
-                id="task-command"
-                rows={5}
-                value={command}
-                onChange={(e) => setCommand(e.target.value)}
-                placeholder="Describe the task…"
-                className="mt-1.5 w-full resize-y rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
-              />
-            </div>
-
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label
@@ -337,7 +351,9 @@ export function NewTaskScreen(): React.JSX.Element {
               <div>
                 <div className="flex items-center justify-between">
                   <span className="block text-xs font-medium text-slate-700">Cost Mode</span>
-                  <span className="text-[11px] text-slate-400">Visual only</span>
+                  <span className="text-[11px] text-slate-400">
+                    {COST_MODES.find((m) => m.id === costMode)?.description}
+                  </span>
                 </div>
                 <div
                   role="radiogroup"
@@ -352,7 +368,7 @@ export function NewTaskScreen(): React.JSX.Element {
                         type="button"
                         role="radio"
                         aria-checked={selected}
-                        title={`${mode.description} (model routing comes in a later step)`}
+                        title={mode.description}
                         onClick={() => setCostMode(mode.id)}
                         className={`cursor-pointer rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
                           selected
@@ -368,15 +384,19 @@ export function NewTaskScreen(): React.JSX.Element {
               </div>
             </div>
 
-            {runError && (
-              <div
-                role="alert"
-                className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
-              >
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
-                <span>{runError}</span>
-              </div>
-            )}
+            <div>
+              <label htmlFor="task-command" className="block text-xs font-medium text-slate-700">
+                What should the agent do?
+              </label>
+              <textarea
+                id="task-command"
+                rows={5}
+                value={command}
+                onChange={(e) => setCommand(e.target.value)}
+                placeholder="Describe the task in plain English…"
+                className="mt-1.5 w-full resize-y rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
+              />
+            </div>
 
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -412,47 +432,94 @@ export function NewTaskScreen(): React.JSX.Element {
               </div>
             </div>
 
+            {lowCostCapWarning && (
+              <p className="text-xs text-amber-700">
+                Note: Cost cap is set low (${costCapUsd.toFixed(2)}) — multi-step tasks may stop
+                early.
+              </p>
+            )}
+
+            {runError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                <span>{runError}</span>
+              </div>
+            )}
+
             <div className="flex items-center justify-between border-t border-slate-100 pt-4">
               <span className="text-xs text-slate-400">
-                {disabledHint ?? 'Ready to run using configured model in Settings.'}
+                {disabledHint ?? 'Ready to run.'}
               </span>
-              <button
-                type="button"
-                disabled={!canRun}
-                onClick={() => void handleRun()}
-                className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium text-white transition-colors ${
-                  canRun
-                    ? 'cursor-pointer bg-blue-600 hover:bg-blue-700'
-                    : 'cursor-not-allowed bg-blue-600/40 opacity-70'
-                }`}
-              >
-                <Play className="h-4 w-4" />
-                Run
-              </button>
+              <div className="flex items-center gap-2">
+                {isActiveTask && (
+                  <>
+                    {timeline?.status === 'running' && (
+                      <button
+                        type="button"
+                        disabled={decisionBusy}
+                        onClick={() => void handlePause()}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        <Pause className="h-3.5 w-3.5" />
+                        Pause
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={decisionBusy}
+                      onClick={() => void handleStop()}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-red-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-red-700"
+                    >
+                      <Square className="h-3.5 w-3.5" />
+                      Stop
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  disabled={!canRun}
+                  onClick={() => void handleRun()}
+                  className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium text-white transition-colors ${
+                    canRun
+                      ? 'cursor-pointer bg-blue-600 hover:bg-blue-700'
+                      : 'cursor-not-allowed bg-blue-600/40 opacity-70'
+                  }`}
+                >
+                  <Play className="h-4 w-4" />
+                  Run
+                </button>
+              </div>
             </div>
           </div>
-
-          <ManualBrowserTestPanel profile={selectedProfile} onOpenProfile={handleOpenProfile} />
 
           <div className="space-y-2">
             <div className="text-xs font-medium uppercase tracking-wider text-slate-400">
-              Example Commands
+              Try an Example
             </div>
-            <ul className="space-y-1.5">
+            <div className="flex flex-wrap gap-2">
               {EXAMPLE_COMMANDS.map((example) => (
-                <li
+                <button
                   key={example}
-                  className="rounded-lg border border-slate-200/70 bg-slate-100/60 px-3.5 py-2 text-xs text-slate-500"
+                  type="button"
+                  onClick={() => setCommand(example)}
+                  className="cursor-pointer rounded-lg border border-slate-200 bg-white px-3 py-2 text-left text-xs text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50/40 hover:text-slate-900"
                 >
                   {example}
-                </li>
+                </button>
               ))}
-            </ul>
+            </div>
           </div>
+
+          {developerMode && (
+            <ManualBrowserTestPanel profile={selectedProfile} onOpenProfile={handleOpenProfile} />
+          )}
         </div>
       </div>
 
-      {/* Live Activity Timeline */}
+      {/* Live Browser View + Activity Timeline */}
       <aside className="flex w-full flex-col border-t border-slate-200 bg-white md:w-80 md:border-t-0 md:border-l lg:w-96">
         <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-5 py-4">
           <div className="flex items-center gap-2">
@@ -496,7 +563,7 @@ export function NewTaskScreen(): React.JSX.Element {
         {!timeline ? (
           <div className="flex flex-1 items-center justify-center p-6 text-center">
             <p className="max-w-xs text-sm text-slate-400">
-              Steps will appear here while a task runs
+              Live browser preview and steps will appear here while a task runs
             </p>
           </div>
         ) : (
@@ -516,6 +583,32 @@ export function NewTaskScreen(): React.JSX.Element {
                 </span>
               </span>
             </div>
+
+            {/* Live Browser View */}
+            {(timeline.latestScreenshotUrl || timeline.currentUrl) && (
+              <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+                {timeline.currentUrl && (
+                  <div className="border-b border-slate-200 bg-white px-2.5 py-1.5 text-[11px]">
+                    {timeline.currentTitle && (
+                      <div className="truncate font-medium text-slate-800">
+                        {timeline.currentTitle}
+                      </div>
+                    )}
+                    <div className="flex items-center gap-1 truncate font-mono text-slate-500">
+                      <Globe className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{timeline.currentUrl}</span>
+                    </div>
+                  </div>
+                )}
+                {timeline.latestScreenshotUrl && (
+                  <img
+                    src={timeline.latestScreenshotUrl}
+                    alt="Live browser preview"
+                    className="max-h-44 w-full bg-slate-100 object-contain"
+                  />
+                )}
+              </div>
+            )}
 
             {/* Approval Card */}
             {timeline.status === 'waiting_approval' && timeline.pendingApproval && (
@@ -568,7 +661,7 @@ export function NewTaskScreen(): React.JSX.Element {
               </div>
             )}
 
-            {/* ask_user Card */}
+            {/* ask_user Card with Options + Free Text */}
             {timeline.status === 'needs_user' && timeline.pendingQuestion && (
               <div className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950">
                 <div className="flex items-center gap-1.5 font-semibold">
@@ -576,6 +669,22 @@ export function NewTaskScreen(): React.JSX.Element {
                   <span>Waiting for you:</span>
                 </div>
                 <p className="text-sm text-slate-900">{timeline.pendingQuestion}</p>
+
+                {timeline.pendingOptions && timeline.pendingOptions.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {timeline.pendingOptions.map((opt) => (
+                      <button
+                        key={opt}
+                        type="button"
+                        disabled={decisionBusy}
+                        onClick={() => void handleAnswerUser(opt)}
+                        className="cursor-pointer rounded-lg border border-blue-300 bg-white px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 disabled:opacity-50"
+                      >
+                        {opt}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 <div className="space-y-1.5">
                   <input
@@ -641,16 +750,6 @@ export function NewTaskScreen(): React.JSX.Element {
               </div>
             )}
 
-            {timeline.latestScreenshotUrl && (
-              <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
-                <img
-                  src={timeline.latestScreenshotUrl}
-                  alt="Latest step screenshot"
-                  className="max-h-40 w-full object-contain"
-                />
-              </div>
-            )}
-
             <div className="space-y-2">
               {timeline.steps.map((step) => (
                 <div
@@ -663,7 +762,10 @@ export function NewTaskScreen(): React.JSX.Element {
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-mono font-medium text-slate-800">{step.tool}</span>
-                      <span className="text-[11px] text-slate-400">{step.durationMs}ms</span>
+                      <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                        {step.tokens !== undefined && <span>{step.tokens.toLocaleString()} tok</span>}
+                        <span>{step.durationMs}ms</span>
+                      </div>
                     </div>
                     <p className="mt-0.5 break-words text-slate-600">{step.detail}</p>
                   </div>
@@ -686,7 +788,19 @@ export function NewTaskScreen(): React.JSX.Element {
                       : 'border-red-200 bg-red-50 text-red-900'
                 }`}
               >
-                <div className="font-semibold">{STATUS_BADGE[timeline.status].label}</div>
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold">{STATUS_BADGE[timeline.status].label}</span>
+                  {timeline.status === 'failed' && timeline.result.includes('Rate limit') && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRetryTask()}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded bg-white px-2 py-1 text-[11px] font-medium text-red-700 border border-red-200 hover:bg-red-100"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      Retry later
+                    </button>
+                  )}
+                </div>
                 <p className="mt-1.5 whitespace-pre-wrap text-sm">{timeline.result}</p>
                 <div className="mt-3 flex items-center justify-between border-t border-black/10 pt-2 text-[11px] opacity-75">
                   <span>

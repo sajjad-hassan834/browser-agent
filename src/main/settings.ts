@@ -10,6 +10,7 @@ import type {
 export const DEFAULT_SETTINGS: Omit<AppSettings, 'hasApiKey' | 'apiKeyLast4'> = {
   providerBaseUrl: 'https://api.openai.com/v1',
   modelName: 'gpt-6-luna',
+  strongerModelName: '',
   maxSteps: 25,
   maxMinutes: 5,
   costCapUsd: 0.2,
@@ -19,11 +20,13 @@ export const DEFAULT_SETTINGS: Omit<AppSettings, 'hasApiKey' | 'apiKeyLast4'> = 
   approveDelete: true,
   approvePayment: true,
   approveUpload: true,
-  enableNotifications: true
+  enableNotifications: true,
+  developerMode: false
 }
 
 const KEY_BASE_URL = 'providerBaseUrl'
 const KEY_MODEL_NAME = 'modelName'
+const KEY_STRONGER_MODEL = 'strongerModelName'
 const KEY_MAX_STEPS = 'maxSteps'
 const KEY_MAX_MINUTES = 'maxMinutes'
 const KEY_COST_CAP = 'costCapUsd'
@@ -34,6 +37,7 @@ const KEY_APPROVE_DELETE = 'approveDelete'
 const KEY_APPROVE_PAYMENT = 'approvePayment'
 const KEY_APPROVE_UPLOAD = 'approveUpload'
 const KEY_ENABLE_NOTIFICATIONS = 'enableNotifications'
+const KEY_DEVELOPER_MODE = 'developerMode'
 const KEY_SETUP_COMPLETE = 'setupComplete'
 const KEY_API_KEY_ENC = 'apiKeyEncrypted'
 const KEY_API_KEY_LAST4 = 'apiKeyLast4'
@@ -68,6 +72,7 @@ export function getSettings(db: Database.Database): AppSettings {
   return {
     providerBaseUrl: map.get(KEY_BASE_URL) || DEFAULT_SETTINGS.providerBaseUrl,
     modelName: map.get(KEY_MODEL_NAME) || DEFAULT_SETTINGS.modelName,
+    strongerModelName: map.get(KEY_STRONGER_MODEL) ?? DEFAULT_SETTINGS.strongerModelName,
     maxSteps: clampInt(map.get(KEY_MAX_STEPS), 1, 100, DEFAULT_SETTINGS.maxSteps),
     maxMinutes: clampInt(map.get(KEY_MAX_MINUTES), 1, 30, DEFAULT_SETTINGS.maxMinutes),
     costCapUsd: clampNumber(map.get(KEY_COST_CAP), 0.01, 10, DEFAULT_SETTINGS.costCapUsd),
@@ -88,6 +93,7 @@ export function getSettings(db: Database.Database): AppSettings {
     approvePayment: map.get(KEY_APPROVE_PAYMENT) !== 'false',
     approveUpload: map.get(KEY_APPROVE_UPLOAD) !== 'false',
     enableNotifications: map.get(KEY_ENABLE_NOTIFICATIONS) !== 'false',
+    developerMode: map.get(KEY_DEVELOPER_MODE) === 'true',
     hasApiKey: Boolean(encKey),
     apiKeyLast4: encKey ? last4 : null
   }
@@ -149,12 +155,20 @@ export function updateSettings(
       ? input.enableNotifications
       : current.enableNotifications
 
+  const strongerModelName =
+    typeof input.strongerModelName === 'string'
+      ? input.strongerModelName.trim().slice(0, 120)
+      : current.strongerModelName
+  const developerMode =
+    typeof input.developerMode === 'boolean' ? input.developerMode : current.developerMode
+
   const upsert = db.prepare(
     'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
   )
   const tx = db.transaction(() => {
     upsert.run(KEY_BASE_URL, normalizedUrl)
     upsert.run(KEY_MODEL_NAME, modelName)
+    upsert.run(KEY_STRONGER_MODEL, strongerModelName)
     upsert.run(KEY_MAX_STEPS, String(maxSteps))
     upsert.run(KEY_MAX_MINUTES, String(maxMinutes))
     upsert.run(KEY_COST_CAP, String(costCapUsd))
@@ -165,6 +179,7 @@ export function updateSettings(
     upsert.run(KEY_APPROVE_PAYMENT, String(approvePayment))
     upsert.run(KEY_APPROVE_UPLOAD, String(approveUpload))
     upsert.run(KEY_ENABLE_NOTIFICATIONS, String(enableNotifications))
+    upsert.run(KEY_DEVELOPER_MODE, String(developerMode))
   })
   tx()
 

@@ -300,7 +300,6 @@ export class BrowserTools {
         logTool('select', active.profileName, false, durationMs, error)
         return { ok: false, error, durationMs }
       }
-
       const tag = await target.evaluate((el) => el.tagName.toLowerCase())
       if (tag !== 'select') {
         const durationMs = Date.now() - start
@@ -309,26 +308,44 @@ export class BrowserTools {
         return { ok: false, error, durationMs }
       }
 
-      let matched = false
-      try {
-        const byLabel = await target.selectOption({ label: value }, { timeout: 2500 })
-        matched = byLabel.length > 0
-      } catch {
-        matched = false
-      }
+      const options = await target.evaluate((el) =>
+        Array.from((el as HTMLSelectElement).options).map((opt, idx) => ({
+          idx,
+          value: opt.value,
+          label: (opt.textContent ?? '').trim()
+        }))
+      )
 
-      if (!matched) {
-        try {
-          const byValue = await target.selectOption({ value }, { timeout: 2500 })
-          matched = byValue.length > 0
-        } catch {
-          matched = false
-        }
-      }
+      const trimmed = value.trim()
+      const lower = trimmed.toLowerCase()
+      const byExactLabel = options.find((o) => o.label === trimmed)
+      const byCiLabel = options.find((o) => o.label.toLowerCase() === lower)
+      const byValue = options.find((o) => o.value === trimmed || o.value.toLowerCase() === lower)
+      const asInt = /^\d+$/.test(trimmed) ? Number(trimmed) : -1
+      const byIndex = asInt >= 0 && asInt < options.length ? options[asInt] : undefined
 
-      if (!matched) {
+      const chosen = byExactLabel ?? byCiLabel ?? byValue ?? byIndex
+      if (!chosen) {
         const durationMs = Date.now() - start
-        const error = `Option "${value}" did not match any label or value in dropdown.`
+        const error = `Option "${value}" did not match any label, value, or index in dropdown.`
+        logTool('select', active.profileName, false, durationMs, error)
+        return { ok: false, error, durationMs }
+      }
+
+      await target.selectOption({ index: chosen.idx }, { timeout: 5000 })
+
+      const actual = await target.evaluate((el) => {
+        const sel = el as HTMLSelectElement
+        return {
+          selectedIndex: sel.selectedIndex,
+          value: sel.value,
+          label: sel.selectedOptions?.[0]?.textContent?.trim() ?? ''
+        }
+      })
+
+      if (actual.selectedIndex !== chosen.idx) {
+        const durationMs = Date.now() - start
+        const error = `Dropdown selection did not change to "${chosen.label || chosen.value}".`
         logTool('select', active.profileName, false, durationMs, error)
         return { ok: false, error, durationMs }
       }

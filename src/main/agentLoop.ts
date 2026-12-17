@@ -8,6 +8,7 @@ import type {
   ApprovalCategory,
   ApprovalDecision,
   ApprovalRequest,
+  CostMode,
   PageSnapshot,
   RunTaskResult,
   SnapshotElement,
@@ -23,7 +24,7 @@ import {
   type StoredAttachment
 } from './downloads'
 import { callChatCompletions, type ChatMessage, type ToolDefinition } from './modelClient'
-import { getProfileRow, isDomainAllowed, toProfile } from './profiles'
+import { getProfileRow, isDomainAllowed, listProfileRows, toProfile } from './profiles'
 import { getDecryptedApiKey, getSettings } from './settings'
 import {
   createTaskRow,
@@ -33,7 +34,7 @@ import {
   updateTaskStatus
 } from './tasks'
 
-const ACTION_TOOLS = new Set(['goto', 'click', 'type', 'select', 'press_key', 'scroll'])
+const ACTION_TOOLS = new Set(['goto', 'click', 'type', 'select', 'press_key', 'scroll', 'upload_file'])
 
 const PAYMENT_RE =
   /\b(pay|payment|checkout|place\s+order|confirm\s+order|transfer|buy\s+now|purchase|complete\s+order)\b/i
@@ -53,14 +54,14 @@ const SYSTEM_PROMPT = `You are Browser Agent, an autonomous assistant controllin
 
 Rules:
 1. Call one tool at a time.
-2. Element refs (e1, e2, ...) are only valid from the latest snapshot you received.
-3. After navigation or action tools (goto, click, type, select, press_key, scroll), you automatically receive a fresh compact snapshot in the tool result.
-4. Never invent or guess page content. Call finish(result) only with evidence you actually observed on the page.
-5. If you encounter a CAPTCHA, OTP, 2FA prompt, login wall, payment step, or anything requiring human input, call ask_user(question) with a clear question instead of guessing.
-6. Never type passwords or OTP codes even if they appear in the goal — call ask_user instead.
-7. Never repeat secrets in your result.
-8. If the user attached files to this task, they are listed by index in the initial message. Use upload_file(ref, attachmentIndex) only when the goal requires uploading a file. Never invent filesystem paths.
-9. If this profile has an allowed-domains list, stay within those domains unless approved.
+2. Element refs (e1, e2, ...) are only valid from the latest snapshot.
+3. After navigation or action tools (goto, click, type, select, press_key, scroll), you automatically receive a fresh compact snapshot.
+4. Never invent or guess page content. Call finish(result) only with evidence you actually observed.
+5. If you hit CAPTCHA, OTP, 2FA, login wall, or payment step, call ask_user(question, options) and tell the user to complete it directly in Chrome, then click Resume.
+6. NEVER ask the user to type passwords or OTP codes in the answer box — always tell them to enter them directly in Chrome.
+7. Before creating accounts, submitting forms, or taking irreversible actions, call ask_user with 2-4 options instead of guessing.
+8. If a site blocks automated sign-in (e.g. "This browser or app may not be secure"), stop retrying login and tell the user to use "Log in manually" on the profile.
+9. If the user attached files, reference them by attachmentIndex in upload_file; never invent paths.
 10. Be economical with steps.`
 
 const AGENT_TOOLS: ToolDefinition[] = [
@@ -112,12 +113,12 @@ const AGENT_TOOLS: ToolDefinition[] = [
     type: 'function',
     function: {
       name: 'select',
-      description: 'Select an option in a <select> dropdown by visible label or value.',
+      description: 'Select an option in a <select> dropdown by visible label, value, or 0-based index.',
       parameters: {
         type: 'object',
         properties: {
           ref: { type: 'string', description: 'Element ref of the <select>.' },
-          value: { type: 'string', description: 'Option label or value.' }
+          value: { type: 'string', description: 'Option label, value, or index.' }
         },
         required: ['ref', 'value']
       }
@@ -170,11 +171,11 @@ const AGENT_TOOLS: ToolDefinition[] = [
     type: 'function',
     function: {
       name: 'extract_text',
-      description: 'Extract visible text from the current page.',
+      description: 'Extract visible text from the current page (capped).',
       parameters: {
         type: 'object',
         properties: {
-          max_chars: { type: 'number', description: 'Optional max character cap.' }
+          max_chars: { type: 'number', description: 'Optional max character cap (default 2500).' }
         }
       }
     }
@@ -183,7 +184,7 @@ const AGENT_TOOLS: ToolDefinition[] = [
     type: 'function',
     function: {
       name: 'extract_table',
-      description: 'Extract the largest HTML table (or table containing ref) to a CSV file and return a preview.',
+      description: 'Extract the largest HTML table to CSV and return headers + 5-row preview.',
       parameters: {
         type: 'object',
         properties: {
@@ -245,11 +246,17 @@ const AGENT_TOOLS: ToolDefinition[] = [
     type: 'function',
     function: {
       name: 'ask_user',
-      description: 'Pause and ask the human user to handle CAPTCHA, OTP, login, or payment.',
+      description:
+        'Pause and ask the user to handle CAPTCHA/OTP/login in Chrome or choose between 2-4 options.',
       parameters: {
         type: 'object',
         properties: {
-          question: { type: 'string', description: 'Clear instruction or question for the user.' }
+          question: { type: 'string', description: 'Clear instruction or question for the user.' },
+          options: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Optional 2-4 quick-choice buttons for the user.'
+          }
         },
         required: ['question']
       }
@@ -283,7 +290,7 @@ function formatElementLine(el: SnapshotElement): string {
   return parts.join(' ')
 }
 
-function formatCompactSnapshot(snap: PageSnapshot): string {
+function formatCompactSnapshot(snap: PageSnapshot, maxChars = 6000): string {
   const lines = [`URL: ${snap.url}`, `Title: ${snap.title}`]
   if (snap.headings.length > 0) {
     lines.push(`Headings: ${snap.headings.join(' | ')}`)
@@ -297,9 +304,56 @@ function formatCompactSnapshot(snap: PageSnapshot): string {
     }
   }
   if (snap.textSummary) {
-    lines.push(`Text Summary:\n${snap.textSummary.slice(0, 2000)}`)
+    lines.push(`Text Summary:\n${snap.textSummary.slice(0, 1000)}`)
   }
-  return lines.join('\n')
+  const full = lines.join('\n')
+  if (full.length <= maxChars) return full
+  return `${full.slice(0, maxChars - 20)}\n[...snapshot truncated]`
+}
+
+/**
+ * Replaces older tool snapshots/large text in message history with 1-line summaries
+ * so only the latest snapshot is sent in full.
+ */
+function compactConversationHistory(messages: ChatMessage[]): ChatMessage[] {
+  let latestToolIdx = -1
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === 'tool') {
+      latestToolIdx = i
+      break
+    }
+  }
+
+  return messages.map((msg, idx) => {
+    if (idx === 1 && msg.role === 'user' && latestToolIdx > 1 && msg.content) {
+      const snapIdx = msg.content.indexOf('\n\nInitial Page Snapshot:\n')
+      if (snapIdx >= 0) {
+        return {
+          ...msg,
+          content: `${msg.content.slice(0, snapIdx)}\n[Initial snapshot omitted — see latest tool result]`
+        }
+      }
+    }
+    if (msg.role === 'tool' && idx !== latestToolIdx && msg.content) {
+      try {
+        const parsed = JSON.parse(msg.content) as Record<string, unknown>
+        if (parsed.snapshot || (typeof parsed.text === 'string' && parsed.text.length > 300)) {
+          return {
+            ...msg,
+            content: JSON.stringify({
+              ok: parsed.ok,
+              url: parsed.url,
+              title: parsed.title,
+              note: '[Earlier snapshot/text omitted]'
+            })
+          }
+        }
+      } catch {
+        // leave non-JSON as-is
+      }
+    }
+    return msg
+  })
 }
 
 function safeHostname(url: string): string {
@@ -368,7 +422,8 @@ function detectApproval(params: {
 
   if (toolName === 'upload_file') {
     const idx = typeof args.attachmentIndex === 'number' ? args.attachmentIndex : -1
-    const att = Number.isInteger(idx) && idx >= 0 && idx < attachments.length ? attachments[idx] : null
+    const att =
+      Number.isInteger(idx) && idx >= 0 && idx < attachments.length ? attachments[idx] : null
     if (att && settings.approveUpload && !approvedCategories.has('upload')) {
       return {
         category: 'upload',
@@ -536,7 +591,7 @@ export class AgentLoop {
       })
       notif.show()
     } catch {
-      // Notifications are best-effort
+      // best-effort
     }
   }
 
@@ -552,7 +607,12 @@ export class AgentLoop {
     return this.lastTaskState ? { ...this.lastTaskState } : null
   }
 
-  runTask(profileId: unknown, rawGoal: unknown, attachmentTokens?: unknown): RunTaskResult {
+  runTask(
+    profileId: unknown,
+    rawGoal: unknown,
+    attachmentTokens?: unknown,
+    rawCostMode?: unknown
+  ): RunTaskResult {
     if (typeof profileId !== 'string' || !profileId) {
       return { ok: false, error: 'Select a browser profile first.' }
     }
@@ -584,6 +644,9 @@ export class AgentLoop {
     if (this.runningByProfile.has(profileId)) {
       return { ok: false, error: `A task is already running on "${profile.name}".` }
     }
+
+    const costMode: CostMode =
+      rawCostMode === 'economy' || rawCostMode === 'best' ? rawCostMode : 'balanced'
 
     const taskId = randomUUID()
     const createdAt = new Date().toISOString()
@@ -634,6 +697,7 @@ export class AgentLoop {
       profile.allowedDomains,
       goal,
       attachments,
+      costMode,
       apiKey,
       state
     )
@@ -758,15 +822,19 @@ export class AgentLoop {
 
   private async executeLoop(
     taskId: string,
-    profileId: string,
-    profileName: string,
-    allowedDomains: string[],
+    initialProfileId: string,
+    initialProfileName: string,
+    initialAllowedDomains: string[],
     goal: string,
     attachments: StoredAttachment[],
+    costMode: CostMode,
     apiKey: string,
     state: RunningTaskState
   ): Promise<void> {
     const startedMs = Date.now()
+    let profileId = initialProfileId
+    let profileName = initialProfileName
+    let allowedDomains = initialAllowedDomains
     let promptTokens = 0
     let completionTokens = 0
     let costUsd = 0
@@ -774,8 +842,16 @@ export class AgentLoop {
     let stepIndex = 0
     let lastElementsMap = new Map<string, SnapshotElement>()
     let currentUrl = ''
+    let currentTitle = ''
+    let lastSnapshotChars = 0
     let lastFailureKey = ''
     let consecutiveFailures = 0
+    let totalConsecutiveErrors = 0
+    let escalated = false
+    let lastActionSig = ''
+    let repeatActionCount = 0
+
+    const snapshotCap = costMode === 'economy' ? 3500 : costMode === 'best' ? 9000 : 6000
 
     const setLiveStatus = (status: TaskStatus): void => {
       state.activeState.status = status
@@ -792,6 +868,7 @@ export class AgentLoop {
       state.activeState.durationMs = durationMs
       state.activeState.pendingApproval = undefined
       state.activeState.pendingQuestion = undefined
+      state.activeState.pendingOptions = undefined
       this.lastTaskState = { ...state.activeState }
 
       finishTaskRow(this.db, {
@@ -805,7 +882,7 @@ export class AgentLoop {
       })
       this.browserManager.setActiveTaskId(profileId, null)
       this.runningTasks.delete(taskId)
-      this.runningByProfile.delete(profileId)
+      this.runningByProfile.delete(initialProfileId)
 
       this.emitEvent({
         type: 'finished',
@@ -842,7 +919,78 @@ export class AgentLoop {
       return true
     }
 
+    const promptUser = async (
+      question: string,
+      options?: string[],
+      focusChrome = true
+    ): Promise<{ stopped: boolean; answer?: string }> => {
+      if (focusChrome && this.browserManager.getStatus(profileId) === 'open') {
+        await this.browserManager.focusProfile(profileId).catch(() => {})
+      }
+      state.activeState.pendingQuestion = question
+      state.activeState.pendingOptions = options
+      setLiveStatus('needs_user')
+      this.emitEvent({ type: 'needs_user', taskId, question, options })
+      this.maybeNotify('Browser Agent — Input Needed', question.slice(0, 140))
+
+      const outcome = await this.waitForDecision(state, 'ask_user')
+      state.activeState.pendingQuestion = undefined
+      state.activeState.pendingOptions = undefined
+
+      if (outcome.kind === 'stop' || state.stopped) {
+        return { stopped: true }
+      }
+      setLiveStatus('running')
+      this.emitEvent({ type: 'resumed', taskId })
+      return {
+        stopped: false,
+        answer: outcome.kind === 'ask_user' ? outcome.answer : undefined
+      }
+    }
+
     try {
+      // Check if goal names a specific profile that differs from selected profile
+      const allProfiles = listProfileRows(this.db).map((r) => toProfile(r))
+      const namedMatch = goal.match(/\b(?:open|use|switch\s+to)\s+["']?([a-z0-9 _-]{2,40}?)["']?\s+profile\b/i)
+      const mentionedProfile = allProfiles.find(
+        (p) =>
+          p.id !== profileId &&
+          new RegExp(`\\b${p.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(goal)
+      )
+
+      if (mentionedProfile) {
+        const res = await promptUser(
+          `Your command mentions "${mentionedProfile.name}", but "${profileName}" is selected. Which profile should I use?`,
+          [`Switch to ${mentionedProfile.name}`, `Continue with ${profileName}`, 'Cancel'],
+          false
+        )
+        if (res.stopped || res.answer === 'Cancel') {
+          finalize('stopped', 'Task cancelled by user.')
+          return
+        }
+        if (res.answer === `Switch to ${mentionedProfile.name}`) {
+          this.browserManager.setActiveTaskId(profileId, null)
+          profileId = mentionedProfile.id
+          profileName = mentionedProfile.name
+          allowedDomains = mentionedProfile.allowedDomains
+          this.browserManager.setActiveTaskId(profileId, taskId)
+        }
+      } else if (
+        namedMatch &&
+        namedMatch[1].trim().toLowerCase() !== profileName.toLowerCase()
+      ) {
+        const requested = namedMatch[1].trim()
+        const res = await promptUser(
+          `Your command mentions "${requested}" profile, which does not exist. Continue using "${profileName}"?`,
+          [`Continue with ${profileName}`, 'Cancel'],
+          false
+        )
+        if (res.stopped || res.answer === 'Cancel') {
+          finalize('stopped', 'Task cancelled by user.')
+          return
+        }
+      }
+
       if (this.browserManager.getStatus(profileId) !== 'open') {
         const openRes = await this.browserManager.openProfile(profileId)
         if (!openRes.ok) {
@@ -863,6 +1011,8 @@ export class AgentLoop {
       }
 
       currentUrl = initialSnapRes.snapshot.url
+      currentTitle = initialSnapRes.snapshot.title
+      lastSnapshotChars = initialSnapRes.snapshot.snapshotChars
       lastElementsMap = new Map(initialSnapRes.snapshot.elements.map((el) => [el.ref, el]))
 
       const extraSections: string[] = []
@@ -875,13 +1025,81 @@ export class AgentLoop {
         )
         extraSections.push(`Attached Files:\n${attLines.join('\n')}`)
       }
-      const extraBlock = extraSections.length > 0 ? `\n${extraSections.join('\n')}` : ''
 
+      // Optional planner pass for multi-step goals
+      const settingsInit = getSettings(this.db)
+      const isComplexGoal = goal.length > 60 || /\b(and|then)\b|,/i.test(goal)
+      if (isComplexGoal) {
+        const planRes = await callChatCompletions({
+          baseUrl: settingsInit.providerBaseUrl,
+          apiKey,
+          model: settingsInit.modelName,
+          messages: [
+            {
+              role: 'system',
+              content:
+                'Write a concise 2-4 bullet action plan for a browser agent. Plain text only, under 300 chars.'
+            },
+            { role: 'user', content: `Goal: ${goal}` }
+          ],
+          tools: [],
+          signal: state.abortController.signal,
+          maxTokens: 160,
+          useToolChoice: false
+        })
+        if (planRes.ok && planRes.kind === 'text') {
+          promptTokens += planRes.usage.promptTokens
+          completionTokens += planRes.usage.completionTokens
+          costUsd +=
+            (planRes.usage.promptTokens / 1_000_000) * settingsInit.inputPricePer1M +
+            (planRes.usage.completionTokens / 1_000_000) * settingsInit.outputPricePer1M
+          extraSections.push(`Plan:\n${planRes.text}`)
+          stepIndex += 1
+          const planNow = new Date().toISOString()
+          insertTaskStepRow(this.db, {
+            id: randomUUID(),
+            taskId,
+            stepIndex,
+            tool: 'plan',
+            detail: planRes.text.slice(0, 220),
+            screenshotPath: null,
+            createdAt: planNow
+          })
+          state.activeState.steps.push({
+            stepIndex,
+            tool: 'plan',
+            detail: planRes.text.slice(0, 220),
+            ok: true,
+            durationMs: 0,
+            tokens: planRes.usage.promptTokens + planRes.usage.completionTokens
+          })
+          this.emitEvent({
+            type: 'step',
+            taskId,
+            stepIndex,
+            tool: 'plan',
+            detail: planRes.text.slice(0, 220),
+            ok: true,
+            durationMs: 0,
+            promptTokens,
+            completionTokens,
+            stepPromptTokens: planRes.usage.promptTokens,
+            stepCompletionTokens: planRes.usage.completionTokens,
+            costUsd: Number(costUsd.toFixed(6)),
+            costEstimated,
+            url: currentUrl,
+            title: currentTitle,
+            createdAt: planNow
+          })
+        }
+      }
+
+      const extraBlock = extraSections.length > 0 ? `\n${extraSections.join('\n')}` : ''
       const messages: ChatMessage[] = [
         { role: 'system', content: SYSTEM_PROMPT },
         {
           role: 'user',
-          content: `Goal: ${goal}\nProfile: ${profileName}${extraBlock}\n\nInitial Page Snapshot:\n${formatCompactSnapshot(initialSnapRes.snapshot)}`
+          content: `Goal: ${goal}\nProfile: ${profileName}${extraBlock}\n\nInitial Page Snapshot:\n${formatCompactSnapshot(initialSnapRes.snapshot, snapshotCap)}`
         }
       ]
 
@@ -894,9 +1112,17 @@ export class AgentLoop {
         if (!(await checkPause())) return
 
         const settings = getSettings(this.db)
+        const effectiveMaxSteps =
+          costMode === 'economy' ? Math.min(settings.maxSteps, 15) : settings.maxSteps
+        const activeModel =
+          escalated && settings.strongerModelName
+            ? settings.strongerModelName
+            : costMode === 'best' && settings.strongerModelName
+              ? settings.strongerModelName
+              : settings.modelName
 
-        if (stepIndex >= settings.maxSteps) {
-          finalize('failed', `Stopped: reached max steps limit (${settings.maxSteps}).`)
+        if (stepIndex >= effectiveMaxSteps) {
+          finalize('failed', `Stopped: reached max steps limit (${effectiveMaxSteps}).`)
           return
         }
 
@@ -914,13 +1140,15 @@ export class AgentLoop {
           return
         }
 
+        const compactedMessages = compactConversationHistory(messages)
         const modelRes = await callChatCompletions({
           baseUrl: settings.providerBaseUrl,
           apiKey,
-          model: settings.modelName,
-          messages,
+          model: activeModel,
+          messages: compactedMessages,
           tools: AGENT_TOOLS,
-          signal: state.abortController.signal
+          signal: state.abortController.signal,
+          maxTokens: 450
         })
 
         if (!modelRes.ok) {
@@ -999,7 +1227,8 @@ export class AgentLoop {
               tool: 'finish',
               detail: 'Completed task',
               ok: true,
-              durationMs: 0
+              durationMs: 0,
+              tokens: modelRes.usage.promptTokens + modelRes.usage.completionTokens
             })
             this.emitEvent({
               type: 'step',
@@ -1011,8 +1240,12 @@ export class AgentLoop {
               durationMs: 0,
               promptTokens,
               completionTokens,
+              stepPromptTokens: modelRes.usage.promptTokens,
+              stepCompletionTokens: modelRes.usage.completionTokens,
               costUsd: Number(costUsd.toFixed(6)),
               costEstimated,
+              url: currentUrl,
+              title: currentTitle,
               createdAt: now
             })
             finalize('completed', resultText)
@@ -1020,9 +1253,17 @@ export class AgentLoop {
           }
         }
 
-        // ask_user pause/resume
+        // ask_user pause/resume with optional choices
         if (toolName === 'ask_user' && !parseError) {
           const question = typeof args.question === 'string' ? args.question.trim() : ''
+          const rawOptions = Array.isArray(args.options)
+            ? args.options
+                .filter((o): o is string => typeof o === 'string' && o.trim().length > 0)
+                .map((o) => o.trim())
+                .slice(0, 4)
+            : undefined
+          const options = rawOptions && rawOptions.length > 0 ? rawOptions : undefined
+
           if (!question) {
             parseError = 'ask_user requires a non-empty "question" string.'
           } else {
@@ -1042,10 +1283,9 @@ export class AgentLoop {
               tool: 'ask_user',
               detail: question,
               ok: true,
-              durationMs: 0
+              durationMs: 0,
+              tokens: modelRes.usage.promptTokens + modelRes.usage.completionTokens
             })
-            state.activeState.pendingQuestion = question
-            setLiveStatus('needs_user')
             this.emitEvent({
               type: 'step',
               taskId,
@@ -1056,22 +1296,21 @@ export class AgentLoop {
               durationMs: 0,
               promptTokens,
               completionTokens,
+              stepPromptTokens: modelRes.usage.promptTokens,
+              stepCompletionTokens: modelRes.usage.completionTokens,
               costUsd: Number(costUsd.toFixed(6)),
               costEstimated,
+              url: currentUrl,
+              title: currentTitle,
               createdAt: now
             })
-            this.emitEvent({ type: 'needs_user', taskId, question })
-            this.maybeNotify('Browser Agent — Input Needed', question.slice(0, 140))
 
-            const outcome = await this.waitForDecision(state, 'ask_user')
-            state.activeState.pendingQuestion = undefined
-
-            if (outcome.kind === 'stop' || state.stopped) {
+            const userRes = await promptUser(question, options, true)
+            if (userRes.stopped) {
               finalize('stopped', 'Task stopped by user.')
               return
             }
 
-            // Record resume without storing answer text
             stepIndex += 1
             const resumeNow = new Date().toISOString()
             insertTaskStepRow(this.db, {
@@ -1090,17 +1329,32 @@ export class AgentLoop {
               ok: true,
               durationMs: 0
             })
-            setLiveStatus('running')
-            this.emitEvent({ type: 'resumed', taskId })
+            this.emitEvent({
+              type: 'step',
+              taskId,
+              stepIndex,
+              tool: 'ask_user',
+              detail: 'ask_user answered/resumed',
+              ok: true,
+              durationMs: 0,
+              promptTokens,
+              completionTokens,
+              costUsd: Number(costUsd.toFixed(6)),
+              costEstimated,
+              url: currentUrl,
+              title: currentTitle,
+              createdAt: resumeNow
+            })
 
-            const answerText =
-              outcome.kind === 'ask_user' && outcome.answer?.trim()
-                ? outcome.answer.trim()
-                : 'User completed the manual step and resumed.'
+            const answerText = userRes.answer?.trim()
+              ? userRes.answer.trim()
+              : 'User completed the manual step and resumed.'
 
             const postSnap = await this.browserTools.snapshot(profileId)
             if (postSnap.ok) {
               currentUrl = postSnap.snapshot.url
+              currentTitle = postSnap.snapshot.title
+              lastSnapshotChars = postSnap.snapshot.snapshotChars
               lastElementsMap = new Map(postSnap.snapshot.elements.map((el) => [el.ref, el]))
             }
 
@@ -1110,7 +1364,9 @@ export class AgentLoop {
               content: JSON.stringify({
                 ok: true,
                 userResponse: answerText,
-                snapshot: postSnap.ok ? formatCompactSnapshot(postSnap.snapshot) : undefined
+                snapshot: postSnap.ok
+                  ? formatCompactSnapshot(postSnap.snapshot, snapshotCap)
+                  : undefined
               })
             })
             continue
@@ -1185,6 +1441,8 @@ export class AgentLoop {
               completionTokens,
               costUsd: Number(costUsd.toFixed(6)),
               costEstimated,
+              url: currentUrl,
+              title: currentTitle,
               createdAt: decNow
             })
             this.emitEvent({ type: 'decision', taskId, decision, detail: decDetail })
@@ -1214,6 +1472,8 @@ export class AgentLoop {
 
         stepIndex += 1
         const stepStart = Date.now()
+        const prevUrlForLoop = currentUrl
+        const prevSnapCharsForLoop = lastSnapshotChars
         let toolOk = false
         let toolResultPayload: Record<string, unknown> = {}
         let detail = toolName
@@ -1229,7 +1489,8 @@ export class AgentLoop {
             toolName,
             args,
             lastElementsMap,
-            attachments
+            attachments,
+            snapshotCap
           )
           toolOk = exec.ok
           toolResultPayload = exec.payload
@@ -1240,6 +1501,21 @@ export class AgentLoop {
           if (typeof exec.payload.url === 'string' && exec.payload.url) {
             currentUrl = exec.payload.url
           }
+          if (typeof exec.payload.title === 'string') {
+            currentTitle = exec.payload.title
+          }
+          if (typeof exec.snapshotChars === 'number') {
+            lastSnapshotChars = exec.snapshotChars
+          }
+        }
+
+        // Detect Google / site automated browser block
+        const snapStr = typeof toolResultPayload.snapshot === 'string' ? toolResultPayload.snapshot : ''
+        if (
+          /browser or app may not be secure|couldn['’]t sign you in/i.test(snapStr)
+        ) {
+          toolResultPayload.siteBlockedNote =
+            'This site blocked automated sign-in ("browser or app may not be secure"). Do not retry login — call ask_user to let the user log in manually or use "Log in manually" on the profile.'
         }
 
         // Wait briefly for any triggered download after action tools
@@ -1281,6 +1557,8 @@ export class AgentLoop {
                 completionTokens,
                 costUsd: Number(costUsd.toFixed(6)),
                 costEstimated,
+                url: currentUrl,
+                title: currentTitle,
                 createdAt: dlNow
               })
             } else if (ev.error) {
@@ -1303,6 +1581,9 @@ export class AgentLoop {
           }
         }
 
+        state.activeState.currentUrl = currentUrl
+        state.activeState.currentTitle = currentTitle
+
         const stepDurationMs = Date.now() - stepStart
         const stepNow = new Date().toISOString()
 
@@ -1321,7 +1602,8 @@ export class AgentLoop {
           tool: toolName,
           detail,
           ok: toolOk,
-          durationMs: stepDurationMs
+          durationMs: stepDurationMs,
+          tokens: modelRes.usage.promptTokens + modelRes.usage.completionTokens
         })
 
         this.emitEvent({
@@ -1334,13 +1616,29 @@ export class AgentLoop {
           durationMs: stepDurationMs,
           promptTokens,
           completionTokens,
+          stepPromptTokens: modelRes.usage.promptTokens,
+          stepCompletionTokens: modelRes.usage.completionTokens,
           costUsd: Number(costUsd.toFixed(6)),
           costEstimated,
+          url: currentUrl,
+          title: currentTitle,
           screenshotPreviewDataUrl,
           createdAt: stepNow
         })
 
+        // Loop detection: same element + action twice with no page change
+        const actionSig = `${toolName}:${typeof args.ref === 'string' ? args.ref : ''}`
+        const noPageChange =
+          currentUrl === prevUrlForLoop && lastSnapshotChars === prevSnapCharsForLoop
+        if (ACTION_TOOLS.has(toolName) && actionSig === lastActionSig && noPageChange) {
+          repeatActionCount += 1
+        } else {
+          lastActionSig = actionSig
+          repeatActionCount = 1
+        }
+
         if (!toolOk) {
+          totalConsecutiveErrors += 1
           const failureKey = `${toolName}:${argumentsRaw}`
           if (failureKey === lastFailureKey) {
             consecutiveFailures += 1
@@ -1356,11 +1654,71 @@ export class AgentLoop {
             return
           }
         } else {
+          totalConsecutiveErrors = 0
           lastFailureKey = ''
           consecutiveFailures = 0
         }
 
-        // Post-navigation allowlist check (catches redirects to non-allowlisted domains)
+        // Escalate to stronger model after 2 failed steps or repeated no-progress action
+        if (
+          (totalConsecutiveErrors >= 2 || repeatActionCount >= 2) &&
+          !escalated &&
+          settings.strongerModelName
+        ) {
+          escalated = true
+          repeatActionCount = 0
+          const escMsg = `Switched to stronger model (${settings.strongerModelName})`
+          stepIndex += 1
+          const escNow = new Date().toISOString()
+          insertTaskStepRow(this.db, {
+            id: randomUUID(),
+            taskId,
+            stepIndex,
+            tool: 'escalate',
+            detail: escMsg,
+            screenshotPath: null,
+            createdAt: escNow
+          })
+          state.activeState.steps.push({
+            stepIndex,
+            tool: 'escalate',
+            detail: escMsg,
+            ok: true,
+            durationMs: 0
+          })
+          this.emitEvent({
+            type: 'step',
+            taskId,
+            stepIndex,
+            tool: 'escalate',
+            detail: escMsg,
+            ok: true,
+            durationMs: 0,
+            promptTokens,
+            completionTokens,
+            costUsd: Number(costUsd.toFixed(6)),
+            costEstimated,
+            url: currentUrl,
+            title: currentTitle,
+            createdAt: escNow
+          })
+          toolResultPayload.hint =
+            'Previous strategy made no progress. Choose a different element or ask_user with options.'
+        } else if (repeatActionCount >= 2) {
+          const loopRes = await promptUser(
+            `Repeating ${toolName} had no effect on the page. How would you like to proceed?`,
+            ['I fixed it in Chrome — continue', 'Try a different approach', 'Stop task'],
+            true
+          )
+          repeatActionCount = 0
+          if (loopRes.stopped || loopRes.answer === 'Stop task') {
+            finalize('stopped', 'Task stopped by user.')
+            return
+          }
+          toolResultPayload.userGuidance = loopRes.answer
+        }
+
+        // Post-navigation allowlist check
         if (
           toolOk &&
           ACTION_TOOLS.has(toolName) &&
@@ -1371,20 +1729,15 @@ export class AgentLoop {
         ) {
           const postCheck = isDomainAllowed(currentUrl, allowedDomains)
           if (!postCheck.allowed) {
-            const redirectQuestion = `Navigation landed on ${postCheck.host} (${currentUrl}), which is outside this profile's allowed domains (${allowedDomains.join(', ')}). Navigate back in Chrome or confirm how to proceed.`
-            state.activeState.pendingQuestion = redirectQuestion
-            setLiveStatus('needs_user')
-            this.emitEvent({ type: 'needs_user', taskId, question: redirectQuestion })
-            this.maybeNotify('Browser Agent — Domain Outside Allowlist', redirectQuestion.slice(0, 140))
-
-            const outcome = await this.waitForDecision(state, 'ask_user')
-            state.activeState.pendingQuestion = undefined
-            if (outcome.kind === 'stop' || state.stopped) {
+            const redirectRes = await promptUser(
+              `Navigation landed on ${postCheck.host} (${currentUrl}), which is outside this profile's allowed domains (${allowedDomains.join(', ')}).`,
+              ['I navigated back in Chrome — continue', 'Stop task'],
+              true
+            )
+            if (redirectRes.stopped || redirectRes.answer === 'Stop task') {
               finalize('stopped', 'Task stopped by user.')
               return
             }
-            setLiveStatus('running')
-            this.emitEvent({ type: 'resumed', taskId })
           }
         }
 
@@ -1406,12 +1759,14 @@ export class AgentLoop {
     toolName: string,
     args: Record<string, unknown>,
     elementsMap: Map<string, SnapshotElement>,
-    attachments: StoredAttachment[]
+    attachments: StoredAttachment[],
+    snapshotCap: number
   ): Promise<{
     ok: boolean
     detail: string
     payload: Record<string, unknown>
     newElementsMap?: Map<string, SnapshotElement>
+    snapshotChars?: number
   }> {
     const labelFor = (ref: string): string => {
       const el = elementsMap.get(ref)
@@ -1437,11 +1792,17 @@ export class AgentLoop {
           ok: true,
           detail: `goto ${res.url}`,
           payload: snap.ok
-            ? { ok: true, url: res.url, title: res.title, snapshot: formatCompactSnapshot(snap.snapshot) }
+            ? {
+                ok: true,
+                url: res.url,
+                title: res.title,
+                snapshot: formatCompactSnapshot(snap.snapshot, snapshotCap)
+              }
             : { ok: true, url: res.url, title: res.title },
           newElementsMap: snap.ok
             ? new Map(snap.snapshot.elements.map((el) => [el.ref, el]))
-            : undefined
+            : undefined,
+          snapshotChars: snap.ok ? snap.snapshot.snapshotChars : undefined
         }
       }
 
@@ -1464,11 +1825,17 @@ export class AgentLoop {
           ok: true,
           detail,
           payload: snap.ok
-            ? { ok: true, url: res.url, title: res.title, snapshot: formatCompactSnapshot(snap.snapshot) }
+            ? {
+                ok: true,
+                url: res.url,
+                title: res.title,
+                snapshot: formatCompactSnapshot(snap.snapshot, snapshotCap)
+              }
             : { ok: true, url: res.url, title: res.title },
           newElementsMap: snap.ok
             ? new Map(snap.snapshot.elements.map((el) => [el.ref, el]))
-            : undefined
+            : undefined,
+          snapshotChars: snap.ok ? snap.snapshot.snapshotChars : undefined
         }
       }
 
@@ -1492,11 +1859,17 @@ export class AgentLoop {
           ok: true,
           detail,
           payload: snap.ok
-            ? { ok: true, url: res.url, title: res.title, snapshot: formatCompactSnapshot(snap.snapshot) }
+            ? {
+                ok: true,
+                url: res.url,
+                title: res.title,
+                snapshot: formatCompactSnapshot(snap.snapshot, snapshotCap)
+              }
             : { ok: true, url: res.url, title: res.title },
           newElementsMap: snap.ok
             ? new Map(snap.snapshot.elements.map((el) => [el.ref, el]))
-            : undefined
+            : undefined,
+          snapshotChars: snap.ok ? snap.snapshot.snapshotChars : undefined
         }
       }
 
@@ -1519,11 +1892,17 @@ export class AgentLoop {
           ok: true,
           detail,
           payload: snap.ok
-            ? { ok: true, url: res.url, title: res.title, snapshot: formatCompactSnapshot(snap.snapshot) }
+            ? {
+                ok: true,
+                url: res.url,
+                title: res.title,
+                snapshot: formatCompactSnapshot(snap.snapshot, snapshotCap)
+              }
             : { ok: true, url: res.url, title: res.title },
           newElementsMap: snap.ok
             ? new Map(snap.snapshot.elements.map((el) => [el.ref, el]))
-            : undefined
+            : undefined,
+          snapshotChars: snap.ok ? snap.snapshot.snapshotChars : undefined
         }
       }
 
@@ -1545,11 +1924,17 @@ export class AgentLoop {
           ok: true,
           detail,
           payload: snap.ok
-            ? { ok: true, url: res.url, title: res.title, snapshot: formatCompactSnapshot(snap.snapshot) }
+            ? {
+                ok: true,
+                url: res.url,
+                title: res.title,
+                snapshot: formatCompactSnapshot(snap.snapshot, snapshotCap)
+              }
             : { ok: true, url: res.url, title: res.title },
           newElementsMap: snap.ok
             ? new Map(snap.snapshot.elements.map((el) => [el.ref, el]))
-            : undefined
+            : undefined,
+          snapshotChars: snap.ok ? snap.snapshot.snapshotChars : undefined
         }
       }
 
@@ -1578,12 +1963,13 @@ export class AgentLoop {
                 title: res.title,
                 scrollY: res.scrollY,
                 scrollHeight: res.scrollHeight,
-                snapshot: formatCompactSnapshot(snap.snapshot)
+                snapshot: formatCompactSnapshot(snap.snapshot, snapshotCap)
               }
             : { ok: true, url: res.url, title: res.title, scrollY: res.scrollY },
           newElementsMap: snap.ok
             ? new Map(snap.snapshot.elements.map((el) => [el.ref, el]))
-            : undefined
+            : undefined,
+          snapshotChars: snap.ok ? snap.snapshot.snapshotChars : undefined
         }
       }
 
@@ -1610,8 +1996,8 @@ export class AgentLoop {
       case 'extract_text': {
         const maxChars =
           typeof args.max_chars === 'number' && Number.isFinite(args.max_chars)
-            ? Math.min(4000, Math.max(100, args.max_chars))
-            : 4000
+            ? Math.min(2500, Math.max(100, args.max_chars))
+            : 2500
         const res = await this.browserTools.extractText(profileId, maxChars)
         if (!res.ok) {
           return { ok: false, detail: 'extract_text', payload: { ok: false, error: res.error } }
@@ -1619,7 +2005,13 @@ export class AgentLoop {
         return {
           ok: true,
           detail: `extract_text (${res.text.length} chars)`,
-          payload: { ok: true, url: res.url, title: res.title, text: res.text, truncated: res.truncated }
+          payload: {
+            ok: true,
+            url: res.url,
+            title: res.title,
+            text: res.truncated ? `${res.text}\n[truncated]` : res.text,
+            truncated: res.truncated
+          }
         }
       }
 
@@ -1707,12 +2099,13 @@ export class AgentLoop {
                 url: res.url,
                 title: res.title,
                 uploadedFile: att.name,
-                snapshot: formatCompactSnapshot(snap.snapshot)
+                snapshot: formatCompactSnapshot(snap.snapshot, snapshotCap)
               }
             : { ok: true, url: res.url, title: res.title, uploadedFile: att.name },
           newElementsMap: snap.ok
             ? new Map(snap.snapshot.elements.map((el) => [el.ref, el]))
-            : undefined
+            : undefined,
+          snapshotChars: snap.ok ? snap.snapshot.snapshotChars : undefined
         }
       }
 
@@ -1736,8 +2129,14 @@ export class AgentLoop {
         return {
           ok: true,
           detail: `snapshot (${res.snapshot.elements.length} elements)`,
-          payload: { ok: true, url: res.url, title: res.title, snapshot: formatCompactSnapshot(res.snapshot) },
-          newElementsMap: new Map(res.snapshot.elements.map((el) => [el.ref, el]))
+          payload: {
+            ok: true,
+            url: res.url,
+            title: res.title,
+            snapshot: formatCompactSnapshot(res.snapshot, snapshotCap)
+          },
+          newElementsMap: new Map(res.snapshot.elements.map((el) => [el.ref, el])),
+          snapshotChars: res.snapshot.snapshotChars
         }
       }
 

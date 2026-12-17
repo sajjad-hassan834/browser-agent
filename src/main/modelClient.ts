@@ -44,6 +44,8 @@ export type ModelCallResult =
       ok: false
       error: string
       aborted: boolean
+      rateLimited?: boolean
+      retryAfterSec?: number
     }
 
 function sanitizeError(message: string, apiKey: string): string {
@@ -72,6 +74,19 @@ function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
+function parseRetryAfterSeconds(headers: Headers): number | undefined {
+  const retryAfter = headers.get('retry-after') || headers.get('x-ratelimit-reset-requests')
+  if (!retryAfter) return undefined
+  const num = Number(retryAfter)
+  if (Number.isFinite(num) && num > 0) return Math.ceil(num)
+  const dateMs = Date.parse(retryAfter)
+  if (!Number.isNaN(dateMs)) {
+    const diff = Math.ceil((dateMs - Date.now()) / 1000)
+    return diff > 0 ? diff : undefined
+  }
+  return undefined
+}
+
 export async function callChatCompletions(params: {
   baseUrl: string
   apiKey: string
@@ -79,23 +94,48 @@ export async function callChatCompletions(params: {
   messages: ChatMessage[]
   tools: ToolDefinition[]
   signal: AbortSignal
+  maxTokens?: number
+  useToolChoice?: boolean
 }): Promise<ModelCallResult> {
-  const { baseUrl, apiKey, model, messages, tools, signal } = params
-  const url = `${baseUrl}/chat/completions`
-  const body = JSON.stringify({
+  const {
+    baseUrl,
+    apiKey,
     model,
     messages,
     tools,
-    tool_choice: 'auto',
-    parallel_tool_calls: false,
-    temperature: 0.2
-  })
+    signal,
+    maxTokens = 450,
+    useToolChoice = true
+  } = params
+  const url = `${baseUrl}/chat/completions`
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  let includeReasoningEffort = true
+  const buildBody = (): string => {
+    const payload: Record<string, unknown> = {
+      model,
+      messages,
+      temperature: 0.2,
+      max_tokens: maxTokens
+    }
+    if (tools.length > 0) {
+      payload.tools = tools
+      if (useToolChoice) {
+        payload.tool_choice = 'auto'
+        payload.parallel_tool_calls = false
+      }
+    }
+    if (includeReasoningEffort) {
+      payload.reasoning_effort = 'low'
+    }
+    return JSON.stringify(payload)
+  }
+
+  for (let attempt = 0; attempt < 3; attempt++) {
     if (signal.aborted) {
       return { ok: false, error: 'Task stopped by user.', aborted: true }
     }
 
+    const body = buildBody()
     const timeoutController = new AbortController()
     const timeoutId = setTimeout(() => timeoutController.abort(), 60000)
     const combinedSignal = AbortSignal.any([signal, timeoutController.signal])
@@ -120,18 +160,41 @@ export async function callChatCompletions(params: {
             providerMsg = `HTTP ${res.status}: ${errJson.error.message}`
           }
         } catch {
-          // ignore body parse failure
+          // ignore
         }
         providerMsg = sanitizeError(providerMsg, apiKey)
 
-        // Never retry 400, 401, 403
+        // Fallback cleanly if provider does not support reasoning_effort
+        if (
+          res.status === 400 &&
+          includeReasoningEffort &&
+          providerMsg.toLowerCase().includes('reasoning')
+        ) {
+          includeReasoningEffort = false
+          continue
+        }
+
+        // 429: stop hammering immediately and report provider message + reset time
+        if (res.status === 429) {
+          const retryAfterSec = parseRetryAfterSeconds(res.headers)
+          const resetHint = retryAfterSec ? ` (reset in ~${retryAfterSec}s)` : ''
+          return {
+            ok: false,
+            error: `Rate limit reached${resetHint}: ${providerMsg}. Use Retry later.`,
+            aborted: false,
+            rateLimited: true,
+            retryAfterSec
+          }
+        }
+
         if (res.status === 400 || res.status === 401 || res.status === 403) {
           return { ok: false, error: providerMsg, aborted: false }
         }
 
-        // Retry once on 429 or 5xx
-        if ((res.status === 429 || res.status >= 500) && attempt === 0) {
-          await sleepWithAbort(1000, signal)
+        // Transient 5xx: exponential backoff, max 2 retries
+        if (res.status >= 500 && attempt < 2) {
+          const backoffMs = 800 * Math.pow(2, attempt)
+          await sleepWithAbort(backoffMs, signal)
           continue
         }
 
@@ -207,17 +270,16 @@ export async function callChatCompletions(params: {
         return { ok: false, error: 'Task stopped by user.', aborted: true }
       }
       if (timeoutController.signal.aborted) {
-        if (attempt === 0) {
-          await sleepWithAbort(800, signal).catch(() => {})
+        if (attempt < 2) {
+          await sleepWithAbort(800 * Math.pow(2, attempt), signal).catch(() => {})
           continue
         }
         return { ok: false, error: 'Model request timed out after 60s.', aborted: false }
       }
 
-      // Network failure: retry once
-      if (attempt === 0) {
+      if (attempt < 2) {
         try {
-          await sleepWithAbort(800, signal)
+          await sleepWithAbort(800 * Math.pow(2, attempt), signal)
           continue
         } catch {
           return { ok: false, error: 'Task stopped by user.', aborted: true }
@@ -228,5 +290,5 @@ export async function callChatCompletions(params: {
     }
   }
 
-  return { ok: false, error: 'Model call failed after retry.', aborted: false }
+  return { ok: false, error: 'Model call failed after retries.', aborted: false }
 }

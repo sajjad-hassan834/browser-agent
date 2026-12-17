@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
 import {
   AlertCircle,
+  CheckCircle2,
   Download,
   ExternalLink,
   File as FileIcon,
   FolderOpen,
   Globe,
+  LogIn,
   Pencil,
   Plus,
   Square,
@@ -82,6 +84,12 @@ export function ProfilesScreen(): React.JSX.Element {
   const [allowlistInput, setAllowlistInput] = useState('')
   const [allowlistError, setAllowlistError] = useState<string | null>(null)
   const [allowlistSaving, setAllowlistSaving] = useState(false)
+
+  // Manual login modal state
+  const [loginTarget, setLoginTarget] = useState<Profile | null>(null)
+  const [loginUrl, setLoginUrl] = useState('https://accounts.google.com')
+  const [loginBusy, setLoginBusy] = useState(false)
+  const [loginStatus, setLoginStatus] = useState<{ ok: boolean; text: string } | null>(null)
 
   // Downloads list
   const [downloads, setDownloads] = useState<DownloadRecord[]>([])
@@ -188,6 +196,50 @@ export function ProfilesScreen(): React.JSX.Element {
 
     if (!res.ok) {
       setBannerError(res.error)
+    }
+  }
+
+  function openManualLoginModal(profile: Profile): void {
+    setLoginTarget(profile)
+    setLoginUrl('https://accounts.google.com')
+    setLoginStatus(null)
+  }
+
+  async function handleStartManualLogin(): Promise<void> {
+    if (!loginTarget) return
+    setLoginBusy(true)
+    setLoginStatus(null)
+    try {
+      const res = await window.api.profiles.open(loginTarget.id, loginUrl)
+      if (!res.ok) {
+        setLoginStatus({ ok: false, text: res.error })
+      } else {
+        setLoginStatus({
+          ok: true,
+          text: 'Chrome opened. Log in yourself, then click "Done — check login" below.'
+        })
+      }
+    } finally {
+      setLoginBusy(false)
+    }
+  }
+
+  async function handleCheckManualLogin(): Promise<void> {
+    if (!loginTarget) return
+    setLoginBusy(true)
+    setLoginStatus(null)
+    try {
+      const res = await window.api.profiles.checkLogin(loginTarget.id)
+      if (!res.ok) {
+        setLoginStatus({ ok: false, text: res.error })
+      } else {
+        setLoginStatus({
+          ok: true,
+          text: 'Session persisted across close/reopen. You can close Chrome whenever ready.'
+        })
+      }
+    } finally {
+      setLoginBusy(false)
     }
   }
 
@@ -380,6 +432,21 @@ export function ProfilesScreen(): React.JSX.Element {
                     <button
                       type="button"
                       disabled={isTransitioning}
+                      onClick={() => openManualLoginModal(profile)}
+                      title="Log in manually"
+                      aria-label={`Log in manually for ${profile.name}`}
+                      className={`inline-flex items-center justify-center rounded-lg border border-slate-200 p-1.5 text-slate-600 transition-colors ${
+                        isTransitioning
+                          ? 'cursor-not-allowed opacity-40'
+                          : 'cursor-pointer hover:bg-slate-50 hover:text-slate-900'
+                      }`}
+                    >
+                      <LogIn className="h-3.5 w-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isTransitioning}
                       onClick={() => openAllowlistModal(profile)}
                       title="Allowed domains"
                       aria-label={`Allowed domains for ${profile.name}`}
@@ -551,6 +618,85 @@ export function ProfilesScreen(): React.JSX.Element {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Manual Login Modal */}
+      {loginTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="login-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+            <h2 id="login-modal-title" className="text-base font-semibold text-slate-900">
+              Log in manually — {loginTarget.name}
+            </h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Open Chrome to any website, sign in yourself (Browser Agent never types your passwords),
+              then verify that the session persists.
+            </p>
+
+            <div className="mt-4 space-y-3">
+              <div>
+                <label htmlFor="manual-login-url" className="block text-xs font-medium text-slate-700">
+                  Website URL
+                </label>
+                <input
+                  id="manual-login-url"
+                  type="url"
+                  value={loginUrl}
+                  onChange={(e) => setLoginUrl(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+
+              {loginStatus && (
+                <p
+                  className={`flex items-start gap-1.5 text-xs ${
+                    loginStatus.ok ? 'text-emerald-700' : 'text-red-600'
+                  }`}
+                >
+                  {loginStatus.ok ? (
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span>{loginStatus.text}</span>
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={loginBusy}
+                  onClick={() => setLoginTarget(null)}
+                  className="cursor-pointer rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Close
+                </button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={loginBusy}
+                    onClick={() => void handleStartManualLogin()}
+                    className="cursor-pointer rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    Open Chrome
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loginBusy}
+                    onClick={() => void handleCheckManualLogin()}
+                    className="cursor-pointer rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    Done — check login
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       )}
