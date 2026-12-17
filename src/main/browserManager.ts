@@ -425,7 +425,7 @@ export class BrowserManager {
       : ''
     if (defaultUserData && isSystemChromeLockingUserData(defaultUserData)) {
       try {
-        const ps = `Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -notlike '*--type=*' -and $_.CommandLine -notlike '*--remote-debugging-*' } | ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; if ($p) { $null = $p.CloseMainWindow() } }`
+        const ps = `Get-Process -Name 'chrome' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { $null = $_.CloseMainWindow() }`
         execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], {
           stdio: ['ignore', 'ignore', 'ignore']
         })
@@ -440,10 +440,26 @@ export class BrowserManager {
       }
 
       if (isSystemChromeLockingUserData(defaultUserData)) {
+        let hasVisibleWindow = false
+        try {
+          const visOut = execFileSync(
+            'powershell.exe',
+            [
+              '-NoProfile',
+              '-Command',
+              `@(Get-Process -Name 'chrome' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }).Count`
+            ],
+            { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+          ).trim()
+          hasVisibleWindow = Number(visOut) > 0
+        } catch {
+          hasVisibleWindow = true
+        }
         return {
           ok: false,
-          error:
-            'Chrome did not close on its own (check for unsaved tabs or dialogs). Close Chrome manually, then try again.'
+          error: hasVisibleWindow
+            ? 'Chrome did not close on its own (check for unsaved tabs or dialogs). Close Chrome manually, then try again.'
+            : 'Chrome is still running in the Windows system tray (background apps). Right-click the Chrome icon in the bottom-right system tray and click Exit, then try again.'
         }
       }
     }
