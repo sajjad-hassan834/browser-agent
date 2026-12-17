@@ -58,6 +58,9 @@ export function NewTaskScreen(): React.JSX.Element {
   const [runError, setRunError] = useState<string | null>(null)
   const [timeline, setTimeline] = useState<ActiveTaskState | null>(null)
   const [decisionBusy, setDecisionBusy] = useState(false)
+  const [liveTick, setLiveTick] = useState(0)
+  const [attachBusy, setAttachBusy] = useState(false)
+  const [attachFeedback, setAttachFeedback] = useState<string | null>(null)
   const [userAnswer, setUserAnswer] = useState('')
   const [attachments, setAttachments] = useState<PickedAttachment[]>([])
 
@@ -193,6 +196,12 @@ export function NewTaskScreen(): React.JSX.Element {
               }
             : prev
         )
+      } else if (event.type === 'progress') {
+        setTimeline((prev) =>
+          prev && prev.taskId === event.taskId
+            ? { ...prev, progressText: event.text, progressStartedAt: event.startedAt }
+            : prev
+        )
       } else if (event.type === 'finished') {
         setDecisionBusy(false)
         setTimeline((prev) => {
@@ -227,6 +236,12 @@ export function NewTaskScreen(): React.JSX.Element {
     timeline?.status === 'waiting_approval' ||
     timeline?.status === 'needs_user' ||
     timeline?.status === 'paused'
+
+  useEffect(() => {
+    if (timeline?.status !== 'running') return
+    const id = setInterval(() => setLiveTick((t) => t + 1), 1000)
+    return () => clearInterval(id)
+  }, [timeline?.status])
 
   let disabledHint: string | null = null
   if (!selectedProfile) disabledHint = 'Create and select a profile first.'
@@ -754,6 +769,16 @@ export function NewTaskScreen(): React.JSX.Element {
             )}
 
             <div className="space-y-2">
+              {timeline.status === 'running' && timeline.progressText && (
+                <div className="flex items-center justify-between rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs text-blue-900">
+                  <span className="font-medium">{timeline.progressText}</span>
+                  {timeline.progressStartedAt !== undefined && (
+                    <span className="font-mono text-[11px] text-blue-700" data-tick={liveTick}>
+                      ({Math.max(0, Math.floor((Date.now() - timeline.progressStartedAt) / 1000))}s)
+                    </span>
+                  )}
+                </div>
+              )}
               {timeline.steps.map((step) => (
                 <div
                   key={step.stepIndex}
@@ -805,6 +830,31 @@ export function NewTaskScreen(): React.JSX.Element {
                   )}
                 </div>
                 <p className="mt-1.5 whitespace-pre-wrap text-sm">{timeline.result}</p>
+                {timeline.status === 'failed' &&
+                  timeline.result.includes('Close Chrome first') && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={attachBusy}
+                        onClick={async () => {
+                          setAttachBusy(true)
+                          setAttachFeedback(null)
+                          try {
+                            const res = await window.api.attach.restartChrome()
+                            setAttachFeedback(res.ok ? res.message : res.error)
+                          } finally {
+                            setAttachBusy(false)
+                          }
+                        }}
+                        className="cursor-pointer rounded-md border border-red-200 bg-white px-2.5 py-1 text-[11px] font-medium text-red-700 hover:bg-red-100 disabled:opacity-50"
+                      >
+                        {attachBusy ? 'Restarting Chrome…' : 'Enable attach mode (restart Chrome)'}
+                      </button>
+                      {attachFeedback && (
+                        <span className="text-[11px] text-slate-700">{attachFeedback}</span>
+                      )}
+                    </div>
+                  )}
                 <div className="mt-3 flex items-center justify-between border-t border-black/10 pt-2 text-[11px] opacity-75">
                   <span>
                     Total: ${timeline.costUsd.toFixed(4)}

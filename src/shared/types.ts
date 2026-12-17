@@ -32,6 +32,17 @@ export type ManualLoginStartResult =
   | { ok: true; closedAgentBrowserFirst?: boolean; message: string }
   | { ok: false; error: string }
 
+export interface AttachStatus {
+  cdpReachable: boolean
+  port: number
+  chromeRunning: boolean
+  portInUseByOther: boolean
+}
+
+export type AttachActionResult =
+  | { ok: true; message: string }
+  | { ok: false; error: string }
+
 export interface Profile {
   id: string
   name: string
@@ -261,6 +272,8 @@ export interface ActiveTaskState {
   currentUrl?: string
   currentTitle?: string
   latestScreenshotUrl?: string
+  progressText?: string
+  progressStartedAt?: number
   pendingApproval?: ApprovalRequest
   pendingQuestion?: string
   pendingOptions?: string[]
@@ -306,6 +319,12 @@ export type TaskEvent =
       taskId: string
       question: string
       options?: string[]
+    }
+  | {
+      type: 'progress'
+      taskId: string
+      text: string
+      startedAt: number
     }
   | {
       type: 'paused'
@@ -412,6 +431,11 @@ export interface BrowserAgentApi {
   }
   files: {
     pickAttachments: () => Promise<PickedAttachment[]>
+  }
+  attach: {
+    getStatus: () => Promise<AttachStatus>
+    restartChrome: () => Promise<AttachActionResult>
+    createShortcut: () => Promise<AttachActionResult>
   }
 }
 

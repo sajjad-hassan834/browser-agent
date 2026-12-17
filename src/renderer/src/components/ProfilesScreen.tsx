@@ -16,6 +16,7 @@ import {
   X
 } from 'lucide-react'
 import type {
+  AttachStatus,
   ChromeDiscoveredProfile,
   DownloadRecord,
   Profile,
@@ -110,6 +111,12 @@ export function ProfilesScreen(): React.JSX.Element {
   // Downloads list
   const [downloads, setDownloads] = useState<DownloadRecord[]>([])
 
+  // Attach mode state
+  const [attachStatus, setAttachStatus] = useState<AttachStatus | null>(null)
+  const [attachModalOpen, setAttachModalOpen] = useState(false)
+  const [attachBusy, setAttachBusy] = useState(false)
+  const [attachMessage, setAttachMessage] = useState<{ ok: boolean; text: string } | null>(null)
+
   useEffect(() => {
     let active = true
     window.api.profiles
@@ -131,6 +138,13 @@ export function ProfilesScreen(): React.JSX.Element {
       .list()
       .then((dls) => {
         if (active) setDownloads(dls)
+      })
+      .catch(() => {})
+
+    window.api.attach
+      .getStatus()
+      .then((st) => {
+        if (active) setAttachStatus(st)
       })
       .catch(() => {})
 
@@ -363,6 +377,30 @@ export function ProfilesScreen(): React.JSX.Element {
     }
   }
 
+  async function handleRestartInAttachMode(): Promise<void> {
+    setAttachBusy(true)
+    setAttachMessage(null)
+    try {
+      const res = await window.api.attach.restartChrome()
+      setAttachMessage({ ok: res.ok, text: res.ok ? res.message : res.error })
+      const st = await window.api.attach.getStatus()
+      setAttachStatus(st)
+    } finally {
+      setAttachBusy(false)
+    }
+  }
+
+  async function handleCreateAttachShortcut(): Promise<void> {
+    setAttachBusy(true)
+    setAttachMessage(null)
+    try {
+      const res = await window.api.attach.createShortcut()
+      setAttachMessage({ ok: res.ok, text: res.ok ? res.message : res.error })
+    } finally {
+      setAttachBusy(false)
+    }
+  }
+
   return (
     <div className="h-full overflow-y-auto p-8">
       <div className="mx-auto max-w-5xl space-y-6">
@@ -374,14 +412,36 @@ export function ProfilesScreen(): React.JSX.Element {
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-xs transition-colors hover:bg-blue-700"
-          >
-            <Plus className="h-4 w-4" />
-            New profile
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setAttachMessage(null)
+                setAttachModalOpen(true)
+                void window.api.attach.getStatus().then(setAttachStatus).catch(() => {})
+              }}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                attachStatus?.cdpReachable
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  attachStatus?.cdpReachable ? 'bg-emerald-500' : 'bg-slate-400'
+                }`}
+              />
+              {attachStatus?.cdpReachable ? 'Attach Mode: Active' : 'Enable attach mode'}
+            </button>
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-xs transition-colors hover:bg-blue-700"
+            >
+              <Plus className="h-4 w-4" />
+              New profile
+            </button>
+          </div>
         </div>
 
         {bannerError && (
@@ -992,6 +1052,75 @@ export function ProfilesScreen(): React.JSX.Element {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Attach Mode Modal */}
+      {attachModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="attach-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+            <h2 id="attach-modal-title" className="text-base font-semibold text-slate-900">
+              Chrome Attach Mode (127.0.0.1:{attachStatus?.port ?? 9222})
+            </h2>
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+              Attach Mode lets Browser Agent work in a new tab inside your existing Chrome profiles
+              while your other Chrome windows stay open. Chrome needs one restart with a local
+              debugging port.
+            </p>
+
+            <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+              <strong>Security note:</strong> While Attach Mode is on, any local program on this PC
+              can control Chrome over localhost. To turn off Attach Mode later, close Chrome and
+              reopen it normally.
+            </div>
+
+            {attachMessage && (
+              <p
+                className={`mt-3 flex items-start gap-1.5 text-xs ${
+                  attachMessage.ok ? 'text-emerald-700' : 'text-red-600'
+                }`}
+              >
+                {attachMessage.ok ? (
+                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                )}
+                <span>{attachMessage.text}</span>
+              </p>
+            )}
+
+            <div className="mt-4 flex flex-col gap-2">
+              <button
+                type="button"
+                disabled={attachBusy}
+                onClick={() => void handleRestartInAttachMode()}
+                className="w-full cursor-pointer rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+              >
+                {attachBusy ? 'Working…' : 'Restart Chrome in attach mode'}
+              </button>
+              <button
+                type="button"
+                disabled={attachBusy}
+                onClick={() => void handleCreateAttachShortcut()}
+                className="w-full cursor-pointer rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Create &ldquo;Chrome (Agent-ready)&rdquo; desktop shortcut
+              </button>
+              <button
+                type="button"
+                disabled={attachBusy}
+                onClick={() => setAttachModalOpen(false)}
+                className="w-full cursor-pointer rounded-lg px-3.5 py-1.5 text-xs font-medium text-slate-500 hover:bg-slate-100"
+              >
+                Not now
+              </button>
+            </div>
           </div>
         </div>
       )}

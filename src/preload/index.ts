@@ -113,6 +113,11 @@ const api: BrowserAgentApi = {
   },
   files: {
     pickAttachments: () => ipcRenderer.invoke(IPC_CHANNELS.FILES_PICK_ATTACHMENTS)
+  },
+  attach: {
+    getStatus: () => ipcRenderer.invoke(IPC_CHANNELS.ATTACH_GET_STATUS),
+    restartChrome: () => ipcRenderer.invoke(IPC_CHANNELS.ATTACH_RESTART_CHROME),
+    createShortcut: () => ipcRenderer.invoke(IPC_CHANNELS.ATTACH_CREATE_SHORTCUT)
   }
 }
 

@@ -911,6 +911,13 @@ export class AgentLoop {
       }
     }
 
+    const emitProgress = (text: string): void => {
+      const startedAt = Date.now()
+      state.activeState.progressText = text
+      state.activeState.progressStartedAt = startedAt
+      this.emitEvent({ type: 'progress', taskId, text, startedAt })
+    }
+
     const checkPause = async (): Promise<boolean> => {
       if (!state.pauseRequested || state.stopped) return true
       state.pauseRequested = false
@@ -998,12 +1005,25 @@ export class AgentLoop {
         }
       }
 
-      if (this.browserManager.getStatus(profileId) !== 'open') {
+      while (this.browserManager.getStatus(profileId) !== 'open') {
+        emitProgress('Opening profile…')
         const openRes = await this.browserManager.openProfile(profileId)
-        if (!openRes.ok) {
-          finalize('failed', openRes.error)
-          return
+        if (openRes.ok) break
+        if (openRes.error.startsWith('AMBIGUOUS_PROFILE:')) {
+          const cleanMsg = openRes.error.replace(/^AMBIGUOUS_PROFILE:\s*/, '')
+          const choice = await promptUser(
+            `${cleanMsg} What would you like to do?`,
+            ['Retry attach', 'Cancel'],
+            false
+          )
+          if (choice.stopped || choice.answer === 'Cancel') {
+            finalize('stopped', 'Task cancelled by user.')
+            return
+          }
+          continue
         }
+        finalize('failed', openRes.error)
+        return
       }
 
       if (state.stopped) {
@@ -1033,10 +1053,11 @@ export class AgentLoop {
         extraSections.push(`Attached Files:\n${attLines.join('\n')}`)
       }
 
-      // Optional planner pass for multi-step goals
+      // Optional planner pass for genuinely multi-step goals (skip for simple single-action tasks)
       const settingsInit = getSettings(this.db)
-      const isComplexGoal = goal.length > 60 || /\b(and|then)\b|,/i.test(goal)
+      const isComplexGoal = goal.length > 85 && /\b(and then|after that|step 1)\b|,/i.test(goal)
       if (isComplexGoal) {
+        emitProgress('Planning task…')
         const planRes = await callChatCompletions({
           baseUrl: settingsInit.providerBaseUrl,
           apiKey,
@@ -1148,6 +1169,7 @@ export class AgentLoop {
         }
 
         const compactedMessages = compactConversationHistory(messages)
+        emitProgress(`Asking ${activeModel}…`)
         const modelRes = await callChatCompletions({
           baseUrl: settings.providerBaseUrl,
           apiKey,
@@ -1502,6 +1524,18 @@ export class AgentLoop {
           toolOk = exec.ok
           toolResultPayload = exec.payload
           detail = exec.detail
+
+          // Fail cleanly if user closed Chrome / the agent tab mid-task
+          if (
+            !toolOk &&
+            typeof toolResultPayload.error === 'string' &&
+            /profile is not open|target page, context or browser has been closed|browser has been closed/i.test(
+              toolResultPayload.error
+            )
+          ) {
+            finalize('failed', 'Chrome window or agent tab was closed during the task.')
+            return
+          }
           if (exec.newElementsMap) {
             lastElementsMap = exec.newElementsMap
           }

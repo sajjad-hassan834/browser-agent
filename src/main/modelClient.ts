@@ -130,11 +130,12 @@ export async function callChatCompletions(params: {
     return JSON.stringify(payload)
   }
 
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 2; attempt++) {
     if (signal.aborted) {
       return { ok: false, error: 'Task stopped by user.', aborted: true }
     }
 
+    const callStart = Date.now()
     const body = buildBody()
     const timeoutController = new AbortController()
     const timeoutId = setTimeout(() => timeoutController.abort(), 60000)
@@ -151,6 +152,7 @@ export async function callChatCompletions(params: {
         signal: combinedSignal
       })
       clearTimeout(timeoutId)
+      console.log(`[model] ${model} @ ${baseUrl} -> HTTP ${res.status} (${Date.now() - callStart}ms)`)
 
       if (!res.ok) {
         let providerMsg = `HTTP ${res.status}`
@@ -191,14 +193,14 @@ export async function callChatCompletions(params: {
           return { ok: false, error: providerMsg, aborted: false }
         }
 
-        // Transient 5xx: exponential backoff, max 2 retries
-        if (res.status >= 500 && attempt < 2) {
-          const backoffMs = 800 * Math.pow(2, attempt)
+        // Transient 5xx: 1 retry with short backoff
+        if (res.status >= 500 && attempt < 1) {
+          const backoffMs = 800
           await sleepWithAbort(backoffMs, signal)
           continue
         }
 
-        return { ok: false, error: providerMsg, aborted: false }
+        return { ok: false, error: `${providerMsg} (${model} @ ${baseUrl})`, aborted: false }
       }
 
       const json = (await res.json()) as {
@@ -266,29 +268,40 @@ export async function callChatCompletions(params: {
       }
     } catch (err) {
       clearTimeout(timeoutId)
+      const elapsed = Date.now() - callStart
       if (signal.aborted) {
         return { ok: false, error: 'Task stopped by user.', aborted: true }
       }
       if (timeoutController.signal.aborted) {
-        if (attempt < 2) {
-          await sleepWithAbort(800 * Math.pow(2, attempt), signal).catch(() => {})
+        console.log(`[model] ${model} @ ${baseUrl} -> TIMEOUT (${elapsed}ms)`)
+        if (attempt < 1) {
+          await sleepWithAbort(800, signal).catch(() => {})
           continue
         }
-        return { ok: false, error: 'Model request timed out after 60s.', aborted: false }
+        return {
+          ok: false,
+          error: `Model "${model}" at ${baseUrl} timed out after 60s.`,
+          aborted: false
+        }
       }
 
-      if (attempt < 2) {
+      console.log(`[model] ${model} @ ${baseUrl} -> ERROR (${elapsed}ms)`)
+      if (attempt < 1) {
         try {
-          await sleepWithAbort(800 * Math.pow(2, attempt), signal)
+          await sleepWithAbort(800, signal)
           continue
         } catch {
           return { ok: false, error: 'Task stopped by user.', aborted: true }
         }
       }
       const msg = err instanceof Error ? err.message : 'Network error calling model.'
-      return { ok: false, error: sanitizeError(msg, apiKey), aborted: false }
+      return {
+        ok: false,
+        error: `Provider ${baseUrl} (${model}) error: ${sanitizeError(msg, apiKey)}`,
+        aborted: false
+      }
     }
   }
 
-  return { ok: false, error: 'Model call failed after retries.', aborted: false }
+  return { ok: false, error: `Model "${model}" at ${baseUrl} failed after retry.`, aborted: false }
 }

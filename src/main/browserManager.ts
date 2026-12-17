@@ -4,10 +4,12 @@ import { randomUUID } from 'crypto'
 import { BrowserWindow } from 'electron'
 import { existsSync, mkdirSync, statSync } from 'fs'
 import { resolve } from 'path'
-import { chromium, type BrowserContext, type Download, type Page } from 'playwright-core'
+import { chromium, type Browser, type BrowserContext, type Download, type Page } from 'playwright-core'
 import { IPC_CHANNELS } from '../shared/ipc'
 import type {
   ActionResult,
+  AttachActionResult,
+  AttachStatus,
   DownloadRecord,
   ManualLoginStartResult,
   Profile,
@@ -29,6 +31,26 @@ interface OpenContextEntry {
   context: BrowserContext
   openedAt: string
   activePage: Page | null
+  isAttached?: boolean
+  ownedTab?: Page
+  cdpBrowser?: Browser
+}
+
+const DEFAULT_CDP_PORT = 9222
+
+function getCdpUrl(): string {
+  const override = process.env.BROWSER_AGENT_CDP_URL
+  if (override && override.trim()) return override.trim().replace(/\/+$/, '')
+  return `http://127.0.0.1:${DEFAULT_CDP_PORT}`
+}
+
+function getCdpPort(): number {
+  try {
+    const u = new URL(getCdpUrl())
+    return Number(u.port) || DEFAULT_CDP_PORT
+  } catch {
+    return DEFAULT_CDP_PORT
+  }
 }
 
 export interface CompletedDownloadEvent {
@@ -336,6 +358,159 @@ export class BrowserManager {
     }
   }
 
+  async isCdpReachable(): Promise<boolean> {
+    try {
+      const res = await fetch(`${getCdpUrl()}/json/version`, {
+        signal: AbortSignal.timeout(1500)
+      })
+      if (!res.ok) return false
+      const json = (await res.json()) as { Browser?: string; webSocketDebuggerUrl?: string }
+      return Boolean(json?.webSocketDebuggerUrl || json?.Browser)
+    } catch {
+      return false
+    }
+  }
+
+  private async isTcpPortListening(port: number): Promise<boolean> {
+    const net = await import('net')
+    return new Promise((resolvePort) => {
+      const socket = net.createConnection({ host: '127.0.0.1', port })
+      const done = (listening: boolean): void => {
+        socket.destroy()
+        resolvePort(listening)
+      }
+      socket.setTimeout(800)
+      socket.on('connect', () => done(true))
+      socket.on('timeout', () => done(false))
+      socket.on('error', () => done(false))
+    })
+  }
+
+  async getAttachStatus(): Promise<AttachStatus> {
+    const port = getCdpPort()
+    const cdpReachable = await this.isCdpReachable()
+    const portInUseByOther = !cdpReachable && (await this.isTcpPortListening(port))
+    const defaultUserData = process.env.LOCALAPPDATA
+      ? resolve(process.env.LOCALAPPDATA, 'Google/Chrome/User Data')
+      : ''
+    const chromeRunning = defaultUserData ? isSystemChromeLockingUserData(defaultUserData) : false
+    return { cdpReachable, port, chromeRunning, portInUseByOther }
+  }
+
+  async restartChromeInAttachMode(): Promise<AttachActionResult> {
+    const chrome = detectChromeInstallation()
+    if (!chrome.installed || !chrome.path) {
+      return {
+        ok: false,
+        error: 'Google Chrome was not found on this PC. Install Chrome and try again.'
+      }
+    }
+
+    const port = getCdpPort()
+    const cdpAlready = await this.isCdpReachable()
+    if (cdpAlready) {
+      return { ok: true, message: `Chrome is already running in attach mode (127.0.0.1:${port}).` }
+    }
+
+    if (await this.isTcpPortListening(port)) {
+      return {
+        ok: false,
+        error: `Port ${port} is already in use by another program. Close that program or restart Chrome manually.`
+      }
+    }
+
+    // Gracefully close running normal Chrome if open (no force-kill)
+    const defaultUserData = process.env.LOCALAPPDATA
+      ? resolve(process.env.LOCALAPPDATA, 'Google/Chrome/User Data')
+      : ''
+    if (defaultUserData && isSystemChromeLockingUserData(defaultUserData)) {
+      try {
+        const ps = `Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -notlike '*--type=*' -and $_.CommandLine -notlike '*--remote-debugging-*' } | ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; if ($p) { $null = $p.CloseMainWindow() } }`
+        execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], {
+          stdio: ['ignore', 'ignore', 'ignore']
+        })
+      } catch {
+        // continue to poll
+      }
+
+      const deadline = Date.now() + 8000
+      while (Date.now() < deadline) {
+        if (!isSystemChromeLockingUserData(defaultUserData)) break
+        await new Promise((r) => setTimeout(r, 350))
+      }
+
+      if (isSystemChromeLockingUserData(defaultUserData)) {
+        return {
+          ok: false,
+          error:
+            'Chrome did not close on its own (check for unsaved tabs or dialogs). Close Chrome manually, then try again.'
+        }
+      }
+    }
+
+    try {
+      const child = spawn(
+        chrome.path,
+        [
+          `--remote-debugging-port=${port}`,
+          '--remote-debugging-address=127.0.0.1',
+          '--restore-last-session'
+        ],
+        { detached: true, stdio: 'ignore' }
+      )
+      child.unref()
+
+      const deadline = Date.now() + 8000
+      while (Date.now() < deadline) {
+        if (await this.isCdpReachable()) {
+          return {
+            ok: true,
+            message: `Chrome restarted in attach mode on 127.0.0.1:${port}.`
+          }
+        }
+        await new Promise((r) => setTimeout(r, 350))
+      }
+
+      return {
+        ok: false,
+        error: `Chrome launched, but debug port 127.0.0.1:${port} did not respond. Your Chrome version or policy may disable remote debugging.`
+      }
+    } catch {
+      return { ok: false, error: 'Failed to launch Google Chrome in attach mode.' }
+    }
+  }
+
+  createAgentReadyDesktopShortcut(): AttachActionResult {
+    const chrome = detectChromeInstallation()
+    if (!chrome.installed || !chrome.path) {
+      return {
+        ok: false,
+        error: 'Google Chrome was not found on this PC. Install Chrome and try again.'
+      }
+    }
+    const port = getCdpPort()
+    const desktopDir = process.env.USERPROFILE ? resolve(process.env.USERPROFILE, 'Desktop') : ''
+    if (!desktopDir || !existsSync(desktopDir)) {
+      return { ok: false, error: 'Desktop folder could not be found.' }
+    }
+    const shortcutPath = resolve(desktopDir, 'Chrome (Agent-ready).lnk')
+    try {
+      const escapedTarget = chrome.path.replace(/'/g, "''")
+      const escapedShortcut = shortcutPath.replace(/'/g, "''")
+      const args = `--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1`
+      const ps = `$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut('${escapedShortcut}'); $s.TargetPath = '${escapedTarget}'; $s.Arguments = '${args}'; $s.Save()`
+      execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], {
+        stdio: ['ignore', 'ignore', 'ignore']
+      })
+      return {
+        ok: true,
+        message: 'Created Desktop shortcut "Chrome (Agent-ready)". Use it when launching Chrome so Browser Agent can attach anytime.'
+      }
+    } catch {
+      return { ok: false, error: 'Failed to create Desktop shortcut.' }
+    }
+  }
+
   async openProfile(profileId: string, initialUrl?: string): Promise<ActionResult> {
     if (typeof profileId !== 'string' || !profileId) {
       return { ok: false, error: 'Profile ID is required.' }
@@ -388,6 +563,11 @@ export class BrowserManager {
         }
       }
 
+      // Check if CDP Attach Mode is reachable first
+      if (await this.isCdpReachable()) {
+        return this.openChromeProfileViaCdp(profileId, userDataDir, chromeProfileDir, initialUrl)
+      }
+
       // Check if another Chrome profile from the same User Data dir is open under Playwright
       for (const [openId] of this.openContexts.entries()) {
         if (openId === profileId) continue
@@ -404,7 +584,7 @@ export class BrowserManager {
         return {
           ok: false,
           error:
-            'Close Chrome first, then run the task — the agent needs exclusive access to this profile while it works.'
+            'Close Chrome first, then run the task — the agent needs exclusive access to this profile while it works. (Or enable Attach Mode to work while Chrome is open.)'
         }
       }
 
@@ -691,6 +871,15 @@ export class BrowserManager {
     this.setStatus(profileId, 'closing')
 
     try {
+      if (entry.isAttached) {
+        if (entry.ownedTab && !entry.ownedTab.isClosed()) {
+          await entry.ownedTab.close().catch(() => {})
+        }
+        this.openContexts.delete(profileId)
+        this.notifyPageNavigated(profileId)
+        this.setStatus(profileId, 'closed', new Date().toISOString())
+        return { ok: true }
+      }
       await entry.context.close()
       return { ok: true }
     } catch {
@@ -745,9 +934,119 @@ export class BrowserManager {
     await Promise.allSettled(
       entries.map(async ([profileId, entry]) => {
         this.setStatus(profileId, 'closing')
-        await entry.context.close()
+        if (entry.isAttached) {
+          if (entry.ownedTab && !entry.ownedTab.isClosed()) {
+            await entry.ownedTab.close().catch(() => {})
+          }
+        } else {
+          await entry.context.close()
+        }
       })
     )
     this.openContexts.clear()
+  }
+
+  private async openChromeProfileViaCdp(
+    profileId: string,
+    userDataDir: string,
+    chromeProfileDir: string,
+    initialUrl?: string
+  ): Promise<ActionResult> {
+    const chrome = detectChromeInstallation()
+    if (!chrome.installed || !chrome.path) {
+      return {
+        ok: false,
+        error: 'Google Chrome was not found on this PC. Install Chrome and try again.'
+      }
+    }
+
+    this.setStatus(profileId, 'opening')
+    try {
+      const cdpBrowser = await chromium.connectOverCDP(getCdpUrl())
+      const contexts = cdpBrowser.contexts()
+      const beforePages = new Set<Page>(contexts.flatMap((c) => c.pages()))
+
+      const targetUrl =
+        initialUrl && /^https?:\/\//i.test(initialUrl.trim()) ? initialUrl.trim() : 'about:blank'
+
+      // Open a dedicated new tab inside the target Chrome profile window
+      const child = spawn(
+        chrome.path,
+        [`--user-data-dir=${userDataDir}`, `--profile-directory=${chromeProfileDir}`, targetUrl],
+        { detached: true, stdio: 'ignore' }
+      )
+      child.unref()
+
+      let newPages: Page[] = []
+      const deadline = Date.now() + 6000
+      while (Date.now() < deadline) {
+        const allNow = cdpBrowser.contexts().flatMap((c) => c.pages())
+        newPages = allNow.filter((p) => !beforePages.has(p) && !p.isClosed())
+        if (newPages.length > 0) break
+        await new Promise((r) => setTimeout(r, 200))
+      }
+
+      if (newPages.length === 0) {
+        this.setStatus(profileId, 'error')
+        return {
+          ok: false,
+          error:
+            'AMBIGUOUS_PROFILE: Could not locate the new tab for this Chrome profile. Ensure Chrome is running with attach mode on this User Data folder.'
+        }
+      }
+
+      if (newPages.length > 1) {
+        this.setStatus(profileId, 'error')
+        return {
+          ok: false,
+          error:
+            'AMBIGUOUS_PROFILE: Multiple new tabs opened at once, so the target Chrome profile could not be uniquely identified.'
+        }
+      }
+
+      const ownedTab = newPages[0]
+      const context = ownedTab.context()
+      const openedAt = new Date().toISOString()
+      const entry: OpenContextEntry = {
+        context,
+        openedAt,
+        activePage: ownedTab,
+        isAttached: true,
+        ownedTab,
+        cdpBrowser
+      }
+
+      this.attachPageListeners(profileId, entry, ownedTab)
+      this.openContexts.set(profileId, entry)
+      touchProfileLastUsed(this.db, profileId, openedAt)
+      this.setStatus(profileId, 'open', openedAt)
+
+      const cleanup = (): void => {
+        if (!this.openContexts.has(profileId)) return
+        this.openContexts.delete(profileId)
+        this.notifyPageNavigated(profileId)
+        const closedAt = new Date().toISOString()
+        try {
+          if (getProfileRow(this.db, profileId)) {
+            touchProfileLastUsed(this.db, profileId, closedAt)
+          }
+        } catch {
+          // ignore
+        }
+        this.setStatus(profileId, 'closed', closedAt)
+      }
+
+      ownedTab.on('close', cleanup)
+      cdpBrowser.on('disconnected', cleanup)
+
+      return { ok: true }
+    } catch (err) {
+      this.setStatus(profileId, 'error')
+      const msg = err instanceof Error ? err.message : String(err)
+      return {
+        ok: false,
+        error: `Failed to attach to running Chrome: ${msg}`
+      }
+    }
   }
 }

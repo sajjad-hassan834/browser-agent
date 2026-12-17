@@ -383,4 +383,17 @@ export function registerIpcHandlers(
       return pickAttachmentsDialog(win)
     }
   )
+
+  // Attach mode (CDP)
+  ipcMain.handle(IPC_CHANNELS.ATTACH_GET_STATUS, () => {
+    return browserManager.getAttachStatus()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.ATTACH_RESTART_CHROME, () => {
+    return browserManager.restartChromeInAttachMode()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.ATTACH_CREATE_SHORTCUT, () => {
+    return browserManager.createAgentReadyDesktopShortcut()
+  })
 }

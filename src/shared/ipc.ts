@@ -46,5 +46,8 @@ export const IPC_CHANNELS = {
   DOWNLOADS_LIST: 'downloads:list',
   DOWNLOADS_OPEN_FILE: 'downloads:openFile',
   DOWNLOADS_OPEN_FOLDER: 'downloads:openFolder',
-  FILES_PICK_ATTACHMENTS: 'files:pickAttachments'
+  FILES_PICK_ATTACHMENTS: 'files:pickAttachments',
+  ATTACH_GET_STATUS: 'attach:getStatus',
+  ATTACH_RESTART_CHROME: 'attach:restartChrome',
+  ATTACH_CREATE_SHORTCUT: 'attach:createShortcut'
 } as const
