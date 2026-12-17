@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto'
 import { BrowserWindow } from 'electron'
 import {
   closeSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   openSync,
@@ -59,12 +60,7 @@ function isExcludedEntry(name: string, isDir: boolean): boolean {
 
 function isCriticalRelativePath(relPath: string): boolean {
   const norm = relPath.replace(/\\/g, '/').toLowerCase()
-  return (
-    norm === 'local state' ||
-    norm === 'preferences' ||
-    norm === 'network/cookies' ||
-    norm === 'cookies'
-  )
+  return norm === 'local state' || norm === 'preferences'
 }
 
 function emitProgress(event: CloneProgressEvent): void {
@@ -128,6 +124,15 @@ function copyFileSharedRead(srcPath: string, destPath: string): number {
   return totalWritten
 }
 
+function copyWithFallback(srcPath: string, destPath: string): number {
+  try {
+    return copyFileSharedRead(srcPath, destPath)
+  } catch {
+    copyFileSync(srcPath, destPath)
+    return statSync(destPath).size
+  }
+}
+
 function runCloneCopy(
   userDataDir: string,
   chromeProfileDir: string,
@@ -174,16 +179,16 @@ function runCloneCopy(
 
   emitProgress({ phase: 'Copying Local State…', copiedFiles: 0, copiedBytes: 0, skippedFiles: 0 })
 
-  // 1. Copy Local State (critical for DPAPI cookie/password decryption on this Windows user)
+  // 1. Copy Local State (critical)
   try {
-    copiedBytes += copyFileSharedRead(localStatePath, resolve(targetCloneDir, 'Local State'))
+    copiedBytes += copyWithFallback(localStatePath, resolve(targetCloneDir, 'Local State'))
     copiedFiles += 1
   } catch {
     return {
       ok: false,
       criticalLocked: true,
       error:
-        'Chrome is locking critical session file "Local State". Close Chrome once for a few seconds and retry cloning, then you can reopen Chrome immediately.'
+        'Could not read "Local State" while Chrome was writing to it. Wait a moment and retry cloning.'
     }
   }
 
@@ -215,15 +220,18 @@ function runCloneCopy(
       if (!entry.isFile()) continue
 
       const relFile = relative(sourceProfileDir, srcFile)
+      const critical = isCriticalRelativePath(relFile)
       try {
-        copiedBytes += copyFileSharedRead(srcFile, destFile)
+        copiedBytes += critical
+          ? copyWithFallback(srcFile, destFile)
+          : copyFileSharedRead(srcFile, destFile)
         copiedFiles += 1
       } catch {
-        if (isCriticalRelativePath(relFile)) {
+        if (critical) {
           return {
             ok: false,
             criticalLocked: true,
-            error: `Chrome is locking critical session file "${basename(srcFile)}". Close Chrome once for a few seconds and retry cloning, then you can reopen Chrome immediately.`
+            error: `Could not read "${basename(srcFile)}" while Chrome was writing to it. Wait a moment and retry cloning.`
           }
         }
         skippedFiles += 1
