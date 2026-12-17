@@ -198,6 +198,16 @@ export function registerIpcHandlers(
     }
   )
 
+  ipcMain.handle(
+    IPC_CHANNELS.PROFILES_FINISH_MANUAL_LOGIN,
+    (_event, id: unknown): Promise<ActionResult> => {
+      if (typeof id !== 'string') {
+        return Promise.resolve({ ok: false, error: 'Profile ID is required.' })
+      }
+      return browserManager.finishManualLogin(id)
+    }
+  )
+
   ipcMain.handle(IPC_CHANNELS.PROFILES_CLOSE, (_event, id: unknown): Promise<ActionResult> => {
     if (typeof id !== 'string') {
       return Promise.resolve({ ok: false, error: 'Profile ID is required.' })
@@ -331,6 +341,20 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.AGENT_RETRY_TASK, (_event, taskId: unknown): RunTaskResult => {
     return agentLoop.retryTask(taskId)
   })
+
+  ipcMain.handle(
+    IPC_CHANNELS.AGENT_CONTINUE_TASK,
+    (_event, taskId: unknown, followUp: unknown): RunTaskResult => {
+      return agentLoop.continueTask(taskId, followUp)
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.AGENT_STEER_TASK,
+    (_event, taskId: unknown, guidance: unknown): ActionResult => {
+      return agentLoop.steerTask(taskId, guidance)
+    }
+  )
 
   ipcMain.handle(IPC_CHANNELS.AGENT_STOP_TASK, (_event, taskId: unknown): ActionResult => {
     return agentLoop.stopTask(taskId)

@@ -371,6 +371,11 @@ export function ProfilesScreen(): React.JSX.Element {
     setLoginBusy(true)
     setLoginStatus(null)
     try {
+      const finishRes = await window.api.profiles.finishManualLogin(loginTarget.id)
+      if (!finishRes.ok) {
+        setLoginStatus({ ok: false, text: finishRes.error })
+        return
+      }
       const res = await window.api.profiles.checkLogin(loginTarget.id)
       if (!res.ok) {
         setLoginStatus({ ok: false, text: res.error })
@@ -627,9 +632,19 @@ export function ProfilesScreen(): React.JSX.Element {
                         </p>
                       )}
                       {isManualLogin && (
-                        <p className="mt-1.5 rounded-md bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800">
-                          Manual login open — finish signing in, then close that Chrome window.
-                        </p>
+                        <div className="mt-1.5 flex items-center justify-between gap-2 rounded-md bg-amber-50 px-2 py-1.5 text-[11px] font-medium text-amber-800">
+                          <span>Manual login open — sign in, then close Chrome.</span>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const res = await window.api.profiles.finishManualLogin(profile.id)
+                              if (!res.ok) setBannerError(res.error)
+                            }}
+                            className="shrink-0 cursor-pointer rounded bg-amber-700 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-amber-800"
+                          >
+                            Done — I signed in
+                          </button>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -1146,7 +1161,7 @@ export function ProfilesScreen(): React.JSX.Element {
                     onClick={() => void handleCheckManualLogin()}
                     className="cursor-pointer rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
                   >
-                    I&apos;m done — check login
+                    Done — I signed in
                   </button>
                 </div>
               </div>

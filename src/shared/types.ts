@@ -108,6 +108,7 @@ export interface PageSnapshot {
   elements: SnapshotElement[]
   textSummary: string
   snapshotChars: number
+  hiddenElementsCount?: number
   authSignal?: {
     signedOut: boolean
     reason?: string
@@ -283,6 +284,7 @@ export interface ActiveTaskState {
     stepIndex: number
     tool: string
     detail: string
+    say?: string
     ok: boolean
     durationMs: number
     tokens?: number
@@ -296,6 +298,7 @@ export interface ActiveTaskState {
   latestScreenshotUrl?: string
   progressText?: string
   progressStartedAt?: number
+  canContinue?: boolean
   pendingApproval?: ApprovalRequest
   pendingQuestion?: string
   pendingOptions?: string[]
@@ -318,6 +321,7 @@ export type TaskEvent =
       stepIndex: number
       tool: string
       detail: string
+      say?: string
       ok: boolean
       durationMs: number
       promptTokens: number
@@ -392,6 +396,7 @@ export interface BrowserAgentApi {
     focus: (id: string) => Promise<ActionResult>
     checkLogin: (id: string) => Promise<ActionResult>
     startManualLogin: (id: string, loginUrl?: string) => Promise<ManualLoginStartResult>
+    finishManualLogin: (id: string) => Promise<ActionResult>
     discoverChrome: () => Promise<DiscoverChromeProfilesResult>
     addChrome: (chromeProfileDir: string, displayName?: string) => Promise<ProfileMutationResult>
     cloneChrome: (chromeProfileDir: string, displayName?: string) => Promise<CloneProfileResult>
@@ -436,6 +441,8 @@ export interface BrowserAgentApi {
       costMode?: CostMode
     ) => Promise<RunTaskResult>
     retryTask: (taskId: string) => Promise<RunTaskResult>
+    continueTask: (taskId: string, followUp: string) => Promise<RunTaskResult>
+    steerTask: (taskId: string, guidance: string) => Promise<ActionResult>
     stopTask: (taskId: string) => Promise<ActionResult>
     pauseTask: (taskId: string) => Promise<ActionResult>
     resumeTask: (taskId: string) => Promise<ActionResult>

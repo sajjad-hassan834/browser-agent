@@ -257,6 +257,14 @@ export async function collectPageSnapshot(
         continue
       }
 
+      const inMainOrForm = Boolean(
+        el.closest('main, form, article, [role="main"]') && !el.closest('nav, header, footer')
+      )
+      const isControl =
+        tag === 'input' || tag === 'textarea' || tag === 'select' || tag === 'button' || role === 'button'
+      const priority =
+        (inMainOrForm && inViewport ? 0 : inViewport && isControl ? 1 : inViewport ? 2 : isControl ? 3 : 4)
+
       rawCandidates.push({
         el,
         role,
@@ -270,15 +278,16 @@ export async function collectPageSnapshot(
         disabled,
         isSubmit,
         focused,
-        inViewport
-      })
+        inViewport,
+        priority
+      } as RawCandidate & { priority: number })
     }
 
-    // Prefer in-viewport elements while preserving DOM order within each group
-    const ordered = [
-      ...rawCandidates.filter((c) => c.inViewport),
-      ...rawCandidates.filter((c) => !c.inViewport)
-    ].slice(0, MAX_ELEMENTS)
+    // Relevance ordering: main/form controls & in-viewport main content first, nav/offscreen later
+    const ordered = [...rawCandidates]
+      .sort((a, b) => (a as RawCandidate & { priority: number }).priority - (b as RawCandidate & { priority: number }).priority)
+      .slice(0, MAX_ELEMENTS)
+    const hiddenElementsCount = Math.max(0, rawCandidates.length - ordered.length)
 
     const elements: SnapshotElement[] = ordered.map((item, idx) => {
       const ref = `e${idx + 1}`
@@ -307,7 +316,7 @@ export async function collectPageSnapshot(
       .trim()
     const textSummary = rawText.slice(0, MAX_TEXT_CHARS)
 
-    return { headings, elements, textSummary }
+    return { headings, elements, textSummary, hiddenElementsCount }
   })
 
   const url = page.url()
@@ -323,6 +332,7 @@ export async function collectPageSnapshot(
     headings: evaluated.headings,
     elements: evaluated.elements,
     textSummary: evaluated.textSummary,
+    hiddenElementsCount: evaluated.hiddenElementsCount,
     authSignal
   }
   const snapshotChars = JSON.stringify(basePayload).length

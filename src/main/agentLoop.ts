@@ -70,13 +70,14 @@ const AGENT_TOOLS: ToolDefinition[] = [
     type: 'function',
     function: {
       name: 'goto',
-      description: 'Navigate the active browser tab to an http/https URL.',
+      description: 'Open URL.',
       parameters: {
         type: 'object',
         properties: {
-          url: { type: 'string', description: 'Destination URL (http://, https://, or domain).' }
+          url: { type: 'string', description: 'URL or domain.' },
+          say: { type: 'string', description: 'One plain sentence: what I see / will do.' }
         },
-        required: ['url']
+        required: ['url', 'say']
       }
     }
   },
@@ -84,13 +85,14 @@ const AGENT_TOOLS: ToolDefinition[] = [
     type: 'function',
     function: {
       name: 'click',
-      description: 'Click an interactive element by its ref from the latest snapshot.',
+      description: 'Click element ref.',
       parameters: {
         type: 'object',
         properties: {
-          ref: { type: 'string', description: 'Element ref such as e1.' }
+          ref: { type: 'string', description: 'Ref e.g. e1.' },
+          say: { type: 'string', description: 'One plain sentence: what I see / will do.' }
         },
-        required: ['ref']
+        required: ['ref', 'say']
       }
     }
   },
@@ -98,15 +100,16 @@ const AGENT_TOOLS: ToolDefinition[] = [
     type: 'function',
     function: {
       name: 'type',
-      description: 'Type text into an input, textarea, or contenteditable element by ref.',
+      description: 'Type into input ref.',
       parameters: {
         type: 'object',
         properties: {
-          ref: { type: 'string', description: 'Element ref such as e3.' },
-          text: { type: 'string', description: 'Text to fill into the element.' },
-          submit: { type: 'boolean', description: 'Press Enter after typing (default false).' }
+          ref: { type: 'string', description: 'Input ref.' },
+          text: { type: 'string', description: 'Text to type.' },
+          submit: { type: 'boolean', description: 'Press Enter after.' },
+          say: { type: 'string', description: 'One plain sentence: what I see / will do.' }
         },
-        required: ['ref', 'text']
+        required: ['ref', 'text', 'say']
       }
     }
   },
@@ -114,14 +117,15 @@ const AGENT_TOOLS: ToolDefinition[] = [
     type: 'function',
     function: {
       name: 'select',
-      description: 'Select an option in a <select> dropdown by visible label, value, or 0-based index.',
+      description: 'Select dropdown option.',
       parameters: {
         type: 'object',
         properties: {
-          ref: { type: 'string', description: 'Element ref of the <select>.' },
-          value: { type: 'string', description: 'Option label, value, or index.' }
+          ref: { type: 'string', description: 'Select ref.' },
+          value: { type: 'string', description: 'Label, value, or index.' },
+          say: { type: 'string', description: 'One plain sentence: what I see / will do.' }
         },
-        required: ['ref', 'value']
+        required: ['ref', 'value', 'say']
       }
     }
   },
@@ -129,13 +133,14 @@ const AGENT_TOOLS: ToolDefinition[] = [
     type: 'function',
     function: {
       name: 'press_key',
-      description: 'Press a keyboard key (Enter, Tab, Escape, ArrowUp/Down/Left/Right, etc.).',
+      description: 'Press a key.',
       parameters: {
         type: 'object',
         properties: {
-          key: { type: 'string', description: 'Key name or single character.' }
+          key: { type: 'string', description: 'Key name.' },
+          say: { type: 'string', description: 'One plain sentence: what I see / will do.' }
         },
-        required: ['key']
+        required: ['key', 'say']
       }
     }
   },
@@ -143,14 +148,15 @@ const AGENT_TOOLS: ToolDefinition[] = [
     type: 'function',
     function: {
       name: 'scroll',
-      description: 'Scroll the active page up or down.',
+      description: 'Scroll page.',
       parameters: {
         type: 'object',
         properties: {
           direction: { type: 'string', enum: ['up', 'down'] },
-          amount: { type: 'string', enum: ['page', 'half'] }
+          amount: { type: 'string', enum: ['page', 'half'] },
+          say: { type: 'string', description: 'One plain sentence: what I see / will do.' }
         },
-        required: ['direction']
+        required: ['direction', 'say']
       }
     }
   },
@@ -158,13 +164,14 @@ const AGENT_TOOLS: ToolDefinition[] = [
     type: 'function',
     function: {
       name: 'wait',
-      description: 'Wait 0 to 10 seconds.',
+      description: 'Wait 0-10s.',
       parameters: {
         type: 'object',
         properties: {
-          seconds: { type: 'number', description: 'Seconds to wait (0-10).' }
+          seconds: { type: 'number' },
+          say: { type: 'string', description: 'One plain sentence: what I see / will do.' }
         },
-        required: ['seconds']
+        required: ['seconds', 'say']
       }
     }
   },
@@ -172,12 +179,14 @@ const AGENT_TOOLS: ToolDefinition[] = [
     type: 'function',
     function: {
       name: 'extract_text',
-      description: 'Extract visible text from the current page (capped).',
+      description: 'Extract visible page text.',
       parameters: {
         type: 'object',
         properties: {
-          max_chars: { type: 'number', description: 'Optional max character cap (default 2500).' }
-        }
+          max_chars: { type: 'number' },
+          say: { type: 'string', description: 'One plain sentence: what I see / will do.' }
+        },
+        required: ['say']
       }
     }
   },
@@ -185,13 +194,15 @@ const AGENT_TOOLS: ToolDefinition[] = [
     type: 'function',
     function: {
       name: 'extract_table',
-      description: 'Extract the largest HTML table to CSV and return headers + 5-row preview.',
+      description: 'Export largest HTML table to CSV.',
       parameters: {
         type: 'object',
         properties: {
-          ref: { type: 'string', description: 'Optional element ref inside the target table.' },
-          max_rows: { type: 'number', description: 'Optional row cap (default 500).' }
-        }
+          ref: { type: 'string' },
+          max_rows: { type: 'number' },
+          say: { type: 'string', description: 'One plain sentence: what I see / will do.' }
+        },
+        required: ['say']
       }
     }
   },
@@ -199,10 +210,13 @@ const AGENT_TOOLS: ToolDefinition[] = [
     type: 'function',
     function: {
       name: 'list_downloads',
-      description: 'List recent downloaded files for this profile (metadata only).',
+      description: 'List recent profile downloads.',
       parameters: {
         type: 'object',
-        properties: {}
+        properties: {
+          say: { type: 'string', description: 'One plain sentence: what I see / will do.' }
+        },
+        required: ['say']
       }
     }
   },
@@ -210,14 +224,15 @@ const AGENT_TOOLS: ToolDefinition[] = [
     type: 'function',
     function: {
       name: 'upload_file',
-      description: 'Upload one of the user-attached files by attachmentIndex to a file input ref.',
+      description: 'Upload attached file by index.',
       parameters: {
         type: 'object',
         properties: {
-          ref: { type: 'string', description: 'Element ref of the file input or upload button.' },
-          attachmentIndex: { type: 'number', description: '0-based index of the attached file.' }
+          ref: { type: 'string' },
+          attachmentIndex: { type: 'number' },
+          say: { type: 'string', description: 'One plain sentence: what I see / will do.' }
         },
-        required: ['ref', 'attachmentIndex']
+        required: ['ref', 'attachmentIndex', 'say']
       }
     }
   },
@@ -225,10 +240,13 @@ const AGENT_TOOLS: ToolDefinition[] = [
     type: 'function',
     function: {
       name: 'screenshot',
-      description: 'Save a local screenshot of the current page.',
+      description: 'Save local screenshot.',
       parameters: {
         type: 'object',
-        properties: {}
+        properties: {
+          say: { type: 'string', description: 'One plain sentence: what I see / will do.' }
+        },
+        required: ['say']
       }
     }
   },
@@ -236,10 +254,13 @@ const AGENT_TOOLS: ToolDefinition[] = [
     type: 'function',
     function: {
       name: 'snapshot',
-      description: 'Take a fresh snapshot of interactive elements on the current page.',
+      description: 'Refresh page snapshot.',
       parameters: {
         type: 'object',
-        properties: {}
+        properties: {
+          say: { type: 'string', description: 'One plain sentence: what I see / will do.' }
+        },
+        required: ['say']
       }
     }
   },
@@ -247,19 +268,15 @@ const AGENT_TOOLS: ToolDefinition[] = [
     type: 'function',
     function: {
       name: 'ask_user',
-      description:
-        'Pause and ask the user to handle CAPTCHA/OTP/login in Chrome or choose between 2-4 options.',
+      description: 'Ask user to sign in, solve CAPTCHA, or choose options.',
       parameters: {
         type: 'object',
         properties: {
-          question: { type: 'string', description: 'Clear instruction or question for the user.' },
-          options: {
-            type: 'array',
-            items: { type: 'string' },
-            description: 'Optional 2-4 quick-choice buttons for the user.'
-          }
+          question: { type: 'string' },
+          options: { type: 'array', items: { type: 'string' } },
+          say: { type: 'string', description: 'One plain sentence: why asking user.' }
         },
-        required: ['question']
+        required: ['question', 'say']
       }
     }
   },
@@ -267,17 +284,94 @@ const AGENT_TOOLS: ToolDefinition[] = [
     type: 'function',
     function: {
       name: 'finish',
-      description: 'Complete the task with the final observed answer or outcome.',
+      description:
+        'Finish with sections: Answer, Evidence, Done, and optional Next. Include item links for search/list tasks.',
       parameters: {
         type: 'object',
         properties: {
-          result: { type: 'string', description: 'Final answer grounded in observed page content.' }
+          result: {
+            type: 'string',
+            description: 'Structured final response (Answer / Evidence / Done / Next).'
+          },
+          say: { type: 'string', description: 'One plain sentence summary.' }
         },
-        required: ['result']
+        required: ['result', 'say']
       }
     }
   }
 ]
+
+interface TaskStateSummary {
+  goal: string
+  currentPage: { url: string; title: string; auth: string }
+  factsFound: Array<{ fact: string; url: string }>
+  fieldsFilled: string[]
+  decisions: string[]
+}
+
+function formatTaskState(state: TaskStateSummary): string {
+  const lines = [
+    `[Task State]`,
+    `Goal: ${state.goal}`,
+    `Page: ${state.currentPage.url || 'about:blank'} (${state.currentPage.title || 'untitled'}) [${state.currentPage.auth}]`
+  ]
+  if (state.factsFound.length > 0) {
+    lines.push('Facts Found:')
+    for (const f of state.factsFound.slice(-12)) {
+      lines.push(`- ${f.fact} (source: ${f.url})`)
+    }
+  }
+  if (state.fieldsFilled.length > 0) {
+    lines.push(`Fields Filled: ${state.fieldsFilled.slice(-8).join(', ')}`)
+  }
+  if (state.decisions.length > 0) {
+    lines.push(`Decisions: ${state.decisions.slice(-6).join('; ')}`)
+  }
+  return lines.join('\n')
+}
+
+function buildPartialResult(state: TaskStateSummary, reason: string): string {
+  const answerLines =
+    state.factsFound.length > 0
+      ? state.factsFound.map((f) => `- ${f.fact} (${f.url})`).join('\n')
+      : 'No final answer was completed before stopping, but partial progress was recorded.'
+  const evidence = state.currentPage.url
+    ? `Last visited ${state.currentPage.url} (${state.currentPage.title || 'page'}).`
+    : 'No page visited.'
+  const doneParts = [
+    state.factsFound.length > 0 ? `Collected ${state.factsFound.length} page fact(s)` : null,
+    state.fieldsFilled.length > 0 ? `Filled ${state.fieldsFilled.join(', ')}` : null
+  ].filter(Boolean)
+  return `Answer:\n${answerLines}\n\nEvidence:\n${evidence}\n\nDone:\n${
+    doneParts.length > 0 ? doneParts.join('; ') : 'Started task'
+  }\n\nNext:\nPartial result returned because: ${reason}. You can ask a follow-up below.`
+}
+
+function humanizeStep(toolName: string, args: Record<string, unknown>, detail: string): string {
+  if (typeof args.say === 'string' && args.say.trim()) {
+    return args.say.trim().slice(0, 180)
+  }
+  switch (toolName) {
+    case 'goto':
+      return `Opened ${typeof args.url === 'string' ? args.url : 'page'}`
+    case 'click':
+      return detail.replace(/^click\s+e\d+\s*/i, 'Clicked ')
+    case 'type':
+      return detail.replace(/^type\s+into\s+e\d+\s*/i, 'Typed in ')
+    case 'select':
+      return detail.replace(/^select\s+/i, 'Selected option ')
+    case 'scroll':
+      return `Scrolled ${args.direction === 'up' ? 'up' : 'down'}`
+    case 'extract_text':
+      return 'Read visible page text'
+    case 'extract_table':
+      return 'Exported table to CSV'
+    case 'wait':
+      return 'Waited for page update'
+    default:
+      return detail
+  }
+}
 
 function formatElementLine(el: SnapshotElement): string {
   const parts = [`[${el.ref}]`, el.role]
@@ -307,6 +401,9 @@ function formatCompactSnapshot(snap: PageSnapshot, maxChars = 6000): string {
       lines.push(formatElementLine(el))
     }
   }
+  if (snap.hiddenElementsCount && snap.hiddenElementsCount > 0) {
+    lines.push(`(${snap.hiddenElementsCount} more elements hidden — scroll or snapshot again)`)
+  }
   if (snap.textSummary) {
     lines.push(`Text Summary:\n${snap.textSummary.slice(0, 1000)}`)
   }
@@ -319,7 +416,10 @@ function formatCompactSnapshot(snap: PageSnapshot, maxChars = 6000): string {
  * Replaces older tool snapshots/large text in message history with 1-line summaries
  * so only the latest snapshot is sent in full.
  */
-function compactConversationHistory(messages: ChatMessage[]): ChatMessage[] {
+function compactConversationHistory(
+  messages: ChatMessage[],
+  taskState?: TaskStateSummary
+): ChatMessage[] {
   let latestToolIdx = -1
   for (let i = messages.length - 1; i >= 0; i--) {
     if (messages[i].role === 'tool') {
@@ -328,7 +428,7 @@ function compactConversationHistory(messages: ChatMessage[]): ChatMessage[] {
     }
   }
 
-  return messages.map((msg, idx) => {
+  const compacted = messages.map((msg, idx) => {
     if (idx === 1 && msg.role === 'user' && latestToolIdx > 1 && msg.content) {
       const snapIdx = msg.content.indexOf('\n\nInitial Page Snapshot:\n')
       if (snapIdx >= 0) {
@@ -348,7 +448,7 @@ function compactConversationHistory(messages: ChatMessage[]): ChatMessage[] {
               ok: parsed.ok,
               url: parsed.url,
               title: parsed.title,
-              note: '[Earlier snapshot/text omitted]'
+              note: '[Earlier snapshot/text omitted — facts kept in Task State]'
             })
           }
         }
@@ -358,6 +458,15 @@ function compactConversationHistory(messages: ChatMessage[]): ChatMessage[] {
     }
     return msg
   })
+
+  if (taskState && compacted.length > 2) {
+    return [
+      compacted[0],
+      { role: 'user', content: formatTaskState(taskState) },
+      ...compacted.slice(1)
+    ]
+  }
+  return compacted
 }
 
 function safeHostname(url: string): string {
@@ -555,12 +664,20 @@ interface RunningTaskState {
   pausedWaitMs: number
   approvedCategories: Set<ApprovalCategory>
   pendingDecision: PendingDecision | null
+  steeringQueue: string[]
   activeState: ActiveTaskState
+}
+
+interface CompletedTaskContext {
+  profileId: string
+  messages: ChatMessage[]
+  taskState: TaskStateSummary
 }
 
 export class AgentLoop {
   private readonly runningTasks = new Map<string, RunningTaskState>()
   private readonly runningByProfile = new Map<string, string>()
+  private readonly completedContexts = new Map<string, CompletedTaskContext>()
   private lastTaskState: ActiveTaskState | null = null
 
   constructor(
@@ -686,6 +803,7 @@ export class AgentLoop {
       pausedWaitMs: 0,
       approvedCategories: new Set(),
       pendingDecision: null,
+      steeringQueue: [],
       activeState: initialActiveState
     }
     this.runningTasks.set(taskId, state)
@@ -711,6 +829,142 @@ export class AgentLoop {
       costMode,
       apiKey,
       state
+    )
+
+    return { ok: true, taskId }
+  }
+
+  steerTask(taskId: unknown, rawGuidance: unknown): ActionResult {
+    if (typeof taskId !== 'string' || !taskId) {
+      return { ok: false, error: 'Task ID is required.' }
+    }
+    if (typeof rawGuidance !== 'string' || !rawGuidance.trim()) {
+      return { ok: false, error: 'Enter guidance text first.' }
+    }
+    const state = this.runningTasks.get(taskId)
+    if (!state) {
+      return { ok: false, error: 'Task is not currently running.' }
+    }
+    state.steeringQueue.push(rawGuidance.trim().slice(0, 1000))
+    return { ok: true }
+  }
+
+  continueTask(rawTaskId: unknown, rawFollowUp: unknown): RunTaskResult {
+    if (typeof rawTaskId !== 'string' || !rawTaskId) {
+      return { ok: false, error: 'Task ID is required.' }
+    }
+    if (typeof rawFollowUp !== 'string' || !rawFollowUp.trim()) {
+      return { ok: false, error: 'Enter a follow-up instruction first.' }
+    }
+    const followUp = rawFollowUp.trim().slice(0, 2000)
+
+    const prevTask = getTaskWithSteps(this.db, rawTaskId)
+    const ctx = this.completedContexts.get(rawTaskId)
+    const profileId = ctx?.profileId ?? prevTask?.profileId
+    if (!profileId) {
+      return { ok: false, error: 'Previous task profile was not found.' }
+    }
+    const profileRow = getProfileRow(this.db, profileId)
+    if (!profileRow) {
+      return { ok: false, error: 'Selected profile was not found.' }
+    }
+    const profile = toProfile(profileRow)
+
+    const apiKey = getDecryptedApiKey(this.db)
+    if (!apiKey) {
+      return { ok: false, error: 'Add your model API key in Settings first.' }
+    }
+    if (this.browserManager.isManualLoginOpen(profileId)) {
+      return {
+        ok: false,
+        error: 'Manual login open — finish signing in, then close that Chrome window.'
+      }
+    }
+    if (this.runningByProfile.has(profileId)) {
+      return { ok: false, error: `A task is already running on "${profile.name}".` }
+    }
+
+    const taskId = randomUUID()
+    const createdAt = new Date().toISOString()
+    createTaskRow(this.db, { id: taskId, profileId, goal: followUp, createdAt, attachmentsJson: null })
+    this.browserManager.setActiveTaskId(profileId, taskId)
+
+    const initialActiveState: ActiveTaskState = {
+      taskId,
+      profileId,
+      profileName: profile.name,
+      goal: followUp,
+      status: 'running',
+      steps: [],
+      promptTokens: 0,
+      completionTokens: 0,
+      costUsd: 0,
+      costEstimated: false
+    }
+
+    const state: RunningTaskState = {
+      profileId,
+      abortController: new AbortController(),
+      stopped: false,
+      pauseRequested: false,
+      pausedWaitMs: 0,
+      approvedCategories: new Set(),
+      pendingDecision: null,
+      steeringQueue: [],
+      activeState: initialActiveState
+    }
+    this.runningTasks.set(taskId, state)
+    this.runningByProfile.set(profileId, taskId)
+    this.lastTaskState = initialActiveState
+
+    this.emitEvent({
+      type: 'started',
+      taskId,
+      profileId,
+      profileName: profile.name,
+      goal: followUp,
+      createdAt
+    })
+
+    const priorContext: CompletedTaskContext | undefined = ctx
+      ? {
+          profileId,
+          messages: [...ctx.messages, { role: 'user', content: `Follow-up: ${followUp}` }],
+          taskState: { ...ctx.taskState, goal: `${ctx.taskState.goal} -> ${followUp}` }
+        }
+      : prevTask
+        ? {
+            profileId,
+            messages: [
+              { role: 'system', content: SYSTEM_PROMPT },
+              {
+                role: 'user',
+                content: `Previous Goal: ${prevTask.goal}\nPrevious Result: ${prevTask.result ?? '(none)'}\nFollow-up: ${followUp}`
+              }
+            ],
+            taskState: {
+              goal: followUp,
+              currentPage: { url: '', title: '', auth: 'unknown' },
+              factsFound: prevTask.result
+                ? [{ fact: prevTask.result.slice(0, 240), url: 'previous-task' }]
+                : [],
+              fieldsFilled: [],
+              decisions: []
+            }
+          }
+        : undefined
+
+    void this.executeLoop(
+      taskId,
+      profileId,
+      profile.name,
+      profile.allowedDomains,
+      followUp,
+      [],
+      'balanced',
+      apiKey,
+      state,
+      priorContext
     )
 
     return { ok: true, taskId }
@@ -840,7 +1094,8 @@ export class AgentLoop {
     attachments: StoredAttachment[],
     costMode: CostMode,
     apiKey: string,
-    state: RunningTaskState
+    state: RunningTaskState,
+    priorContext?: CompletedTaskContext
   ): Promise<void> {
     const startedMs = Date.now()
     let profileId = initialProfileId
@@ -916,6 +1171,20 @@ export class AgentLoop {
       updateTaskStatus(this.db, taskId, status)
     }
 
+    const taskState: TaskStateSummary = priorContext?.taskState ?? {
+      goal,
+      currentPage: { url: '', title: '', auth: 'unknown' },
+      factsFound: [],
+      fieldsFilled: [],
+      decisions: []
+    }
+    let finishFormatCorrections = 0
+    let verifyCorrections = 0
+    let emptyResponseRetried = false
+    let messagesRef: ChatMessage[] = []
+    const isInfoTask =
+      /\b(find|list|check|search|summarize|get|show|compare|what|which|who|how many)\b/i.test(goal)
+
     const finalize = (status: 'completed' | 'failed' | 'stopped', result: string): void => {
       const finishedAt = new Date().toISOString()
       const durationMs = Date.now() - startedMs - state.pausedWaitMs
@@ -924,10 +1193,23 @@ export class AgentLoop {
       state.activeState.result = result
       state.activeState.costUsd = roundedCost
       state.activeState.durationMs = durationMs
+      state.activeState.canContinue = true
       state.activeState.pendingApproval = undefined
       state.activeState.pendingQuestion = undefined
       state.activeState.pendingOptions = undefined
       this.lastTaskState = { ...state.activeState }
+
+      if (typeof messagesRef !== 'undefined' && messagesRef.length > 0) {
+        this.completedContexts.set(taskId, {
+          profileId,
+          messages: messagesRef,
+          taskState
+        })
+        if (this.completedContexts.size > 20) {
+          const oldest = this.completedContexts.keys().next().value
+          if (oldest) this.completedContexts.delete(oldest)
+        }
+      }
 
       finishTaskRow(this.db, {
         id: taskId,
@@ -1206,13 +1488,27 @@ export class AgentLoop {
       }
 
       const extraBlock = extraSections.length > 0 ? `\n${extraSections.join('\n')}` : ''
-      const messages: ChatMessage[] = [
-        { role: 'system', content: SYSTEM_PROMPT },
-        {
-          role: 'user',
-          content: `Goal: ${goal}\nProfile: ${profileName}${extraBlock}\n\nInitial Page Snapshot:\n${formatCompactSnapshot(initialSnapRes.snapshot, snapshotCap)}`
-        }
-      ]
+      const messages: ChatMessage[] = priorContext?.messages
+        ? [
+            ...priorContext.messages,
+            {
+              role: 'user',
+              content: `Current Page Snapshot:\n${formatCompactSnapshot(initialSnapRes.snapshot, snapshotCap)}`
+            }
+          ]
+        : [
+            { role: 'system', content: SYSTEM_PROMPT },
+            {
+              role: 'user',
+              content: `Goal: ${goal}\nProfile: ${profileName}${extraBlock}\n\nInitial Page Snapshot:\n${formatCompactSnapshot(initialSnapRes.snapshot, snapshotCap)}`
+            }
+          ]
+      messagesRef = messages
+      taskState.currentPage = {
+        url: currentUrl,
+        title: currentTitle,
+        auth: initialSnapRes.snapshot.authSignal?.signedOut ? 'signed_out' : 'ok'
+      }
 
       while (true) {
         if (state.stopped) {
@@ -1233,7 +1529,14 @@ export class AgentLoop {
               : settings.modelName
 
         if (stepIndex >= effectiveMaxSteps) {
-          finalize('failed', `Stopped: reached max steps limit (${effectiveMaxSteps}).`)
+          if (taskState.factsFound.length > 0 || taskState.fieldsFilled.length > 0) {
+            finalize(
+              'completed',
+              buildPartialResult(taskState, `reached max steps limit (${effectiveMaxSteps})`)
+            )
+          } else {
+            finalize('failed', `Stopped: reached max steps limit (${effectiveMaxSteps}).`)
+          }
           return
         }
 
@@ -1251,7 +1554,14 @@ export class AgentLoop {
           return
         }
 
-        const compactedMessages = compactConversationHistory(messages)
+        // Inject any mid-task user guidance queued while running
+        while (state.steeringQueue.length > 0) {
+          const g = state.steeringQueue.shift()!
+          taskState.decisions.push(`User guidance: ${g.slice(0, 80)}`)
+          messages.push({ role: 'user', content: `[User Guidance]: ${g}` })
+        }
+
+        const compactedMessages = compactConversationHistory(messages, taskState)
         emitProgress(`Asking ${activeModel}…`)
         const modelRes = await callChatCompletions({
           baseUrl: settings.providerBaseUrl,
@@ -1266,6 +1576,23 @@ export class AgentLoop {
         if (!modelRes.ok) {
           if (modelRes.aborted || state.stopped) {
             finalize('stopped', 'Task stopped by user.')
+          } else if (
+            modelRes.error.includes('neither a tool call nor a text answer') &&
+            !emptyResponseRetried
+          ) {
+            emptyResponseRetried = true
+            messages.push({
+              role: 'user',
+              content:
+                'You returned an empty response. Either call a browser tool with "say", or call finish(result) summarizing what you found so far.'
+            })
+            continue
+          } else if (
+            modelRes.error.includes('neither a tool call nor a text answer') &&
+            (taskState.factsFound.length > 0 || taskState.fieldsFilled.length > 0)
+          ) {
+            finalize('completed', buildPartialResult(taskState, 'model returned empty response'))
+            return
           } else {
             finalize('failed', modelRes.error)
           }
@@ -1323,6 +1650,88 @@ export class AgentLoop {
           if (!resultText) {
             parseError = 'finish requires a non-empty "result" string.'
           } else {
+            // Check structured format on information tasks (1 correction round max)
+            const hasSections = /\bAnswer\s*:/i.test(resultText) && /\b(Evidence|Done)\s*:/i.test(resultText)
+            const isShortOneLiner = resultText.split('\n').length <= 1 && resultText.length < 140
+            if (isInfoTask && (!hasSections || isShortOneLiner) && finishFormatCorrections < 1) {
+              finishFormatCorrections += 1
+              messages.push({
+                role: 'tool',
+                tool_call_id: toolCallId,
+                content: JSON.stringify({
+                  ok: false,
+                  error:
+                    'Format your finish(result) with clear Answer, Evidence, and Done sections (and optional Next). For search/list/check tasks, list specific items with links.'
+                })
+              })
+              continue
+            }
+
+            // Verification pass: re-snapshot current page before accepting finish (1 correction round max)
+            const verifySnap = await this.browserTools.snapshot(profileId)
+            const verifyOk = verifySnap.ok
+            const verifyDetail = verifySnap.ok
+              ? `Verified against ${verifySnap.snapshot.url} (${verifySnap.snapshot.title || 'page'})`
+              : 'Verification snapshot skipped'
+            stepIndex += 1
+            const verifyNow = new Date().toISOString()
+            insertTaskStepRow(this.db, {
+              id: randomUUID(),
+              taskId,
+              stepIndex,
+              tool: 'verify',
+              detail: verifyDetail,
+              screenshotPath: null,
+              createdAt: verifyNow
+            })
+            state.activeState.steps.push({
+              stepIndex,
+              tool: 'verify',
+              detail: verifyDetail,
+              say: 'Verified answer against current page',
+              ok: verifyOk,
+              durationMs: 0
+            })
+            this.emitEvent({
+              type: 'step',
+              taskId,
+              stepIndex,
+              tool: 'verify',
+              detail: verifyDetail,
+              say: 'Verified answer against current page',
+              ok: verifyOk,
+              durationMs: 0,
+              promptTokens,
+              completionTokens,
+              costUsd: Number(costUsd.toFixed(6)),
+              costEstimated,
+              url: verifySnap.ok ? verifySnap.snapshot.url : currentUrl,
+              title: verifySnap.ok ? verifySnap.snapshot.title : currentTitle,
+              createdAt: verifyNow
+            })
+
+            if (
+              verifySnap.ok &&
+              goalNeedsAccount &&
+              verifySnap.snapshot.authSignal?.signedOut &&
+              /\b(active|logged in|signed in|verified)\b/i.test(resultText) &&
+              verifyCorrections < 1
+            ) {
+              verifyCorrections += 1
+              messages.push({
+                role: 'tool',
+                tool_call_id: toolCallId,
+                content: JSON.stringify({
+                  ok: false,
+                  error:
+                    'Verification failed: the current page is actually SIGNED_OUT, so do not claim the account is active/signed in. Call ask_user to let the user sign in, or report signed-out honestly.',
+                  snapshot: formatCompactSnapshot(verifySnap.snapshot, snapshotCap)
+                })
+              })
+              continue
+            }
+
+            const sayText = humanizeStep('finish', args, 'Completed task')
             stepIndex += 1
             const now = new Date().toISOString()
             insertTaskStepRow(this.db, {
@@ -1330,14 +1739,15 @@ export class AgentLoop {
               taskId,
               stepIndex,
               tool: 'finish',
-              detail: 'finish',
+              detail: sayText,
               screenshotPath: null,
               createdAt: now
             })
             state.activeState.steps.push({
               stepIndex,
               tool: 'finish',
-              detail: 'Completed task',
+              detail: sayText,
+              say: sayText,
               ok: true,
               durationMs: 0,
               tokens: modelRes.usage.promptTokens + modelRes.usage.completionTokens
@@ -1347,7 +1757,8 @@ export class AgentLoop {
               taskId,
               stepIndex,
               tool: 'finish',
-              detail: 'Completed task',
+              detail: sayText,
+              say: sayText,
               ok: true,
               durationMs: 0,
               promptTokens,
@@ -1747,6 +2158,28 @@ export class AgentLoop {
         state.activeState.currentUrl = currentUrl
         state.activeState.currentTitle = currentTitle
 
+        const stepSay = humanizeStep(toolName, args, detail)
+        emitProgress(stepSay)
+
+        if (toolOk) {
+          taskState.currentPage = {
+            url: currentUrl,
+            title: currentTitle,
+            auth: execAuthSignal?.signedOut ? 'signed_out' : 'ok'
+          }
+          if (toolName === 'extract_text' && typeof toolResultPayload.text === 'string') {
+            const snippet = toolResultPayload.text.replace(/\s+/g, ' ').trim().slice(0, 220)
+            if (snippet) taskState.factsFound.push({ fact: snippet, url: currentUrl })
+          } else if (toolName === 'extract_table' && typeof toolResultPayload.filename === 'string') {
+            taskState.factsFound.push({
+              fact: `Extracted table (${toolResultPayload.rowCount} rows) to ${toolResultPayload.filename}`,
+              url: currentUrl
+            })
+          } else if (toolName === 'type' || toolName === 'select') {
+            taskState.fieldsFilled.push(stepSay)
+          }
+        }
+
         const stepDurationMs = Date.now() - stepStart
         const stepNow = new Date().toISOString()
 
@@ -1755,7 +2188,7 @@ export class AgentLoop {
           taskId,
           stepIndex,
           tool: toolName,
-          detail,
+          detail: stepSay !== detail ? `${stepSay} (${detail})` : detail,
           screenshotPath,
           createdAt: stepNow
         })
@@ -1764,6 +2197,7 @@ export class AgentLoop {
           stepIndex,
           tool: toolName,
           detail,
+          say: stepSay,
           ok: toolOk,
           durationMs: stepDurationMs,
           tokens: modelRes.usage.promptTokens + modelRes.usage.completionTokens
@@ -1775,6 +2209,7 @@ export class AgentLoop {
           stepIndex,
           tool: toolName,
           detail,
+          say: stepSay,
           ok: toolOk,
           durationMs: stepDurationMs,
           promptTokens,

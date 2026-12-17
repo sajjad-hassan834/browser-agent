@@ -63,6 +63,12 @@ export function NewTaskScreen(): React.JSX.Element {
   const [attachFeedback, setAttachFeedback] = useState<string | null>(null)
   const [userAnswer, setUserAnswer] = useState('')
   const [attachments, setAttachments] = useState<PickedAttachment[]>([])
+  const [steerInput, setSteerInput] = useState('')
+  const [steerFeedback, setSteerFeedback] = useState<string | null>(null)
+  const [followUpInput, setFollowUpInput] = useState('')
+  const [followUpError, setFollowUpError] = useState<string | null>(null)
+  const [copiedResult, setCopiedResult] = useState(false)
+  const [showStepDetails, setShowStepDetails] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -144,6 +150,7 @@ export function NewTaskScreen(): React.JSX.Element {
                 stepIndex: event.stepIndex,
                 tool: event.tool,
                 detail: event.detail,
+                say: event.say,
                 ok: event.ok,
                 durationMs: event.durationMs,
                 tokens: stepTokens
@@ -215,6 +222,7 @@ export function NewTaskScreen(): React.JSX.Element {
             promptTokens: event.promptTokens,
             completionTokens: event.completionTokens,
             durationMs: event.durationMs,
+            canContinue: true,
             pendingApproval: undefined,
             pendingQuestion: undefined,
             pendingOptions: undefined
@@ -772,6 +780,14 @@ export function NewTaskScreen(): React.JSX.Element {
               </div>
             )}
 
+            {/* User Task Bubble */}
+            <div className="flex justify-end">
+              <div className="max-w-[90%] rounded-xl bg-blue-600 px-3.5 py-2 text-xs text-white shadow-xs">
+                <div className="text-[10px] font-medium text-blue-100">{timeline.profileName}</div>
+                <p className="mt-0.5 whitespace-pre-wrap">{timeline.goal}</p>
+              </div>
+            </div>
+
             <div className="space-y-2">
               {timeline.status === 'running' && timeline.progressText && (
                 <div className="flex items-center justify-between rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs text-blue-900">
@@ -783,6 +799,19 @@ export function NewTaskScreen(): React.JSX.Element {
                   )}
                 </div>
               )}
+
+              {timeline.steps.length > 0 && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setShowStepDetails((v) => !v)}
+                    className="cursor-pointer text-[11px] text-slate-400 hover:text-slate-600"
+                  >
+                    {showStepDetails ? 'Hide technical details' : 'Show technical details'}
+                  </button>
+                </div>
+              )}
+
               {timeline.steps.map((step) => (
                 <div
                   key={step.stepIndex}
@@ -792,14 +821,18 @@ export function NewTaskScreen(): React.JSX.Element {
                     #{step.stepIndex}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono font-medium text-slate-800">{step.tool}</span>
-                      <div className="flex items-center gap-2 text-[11px] text-slate-400">
-                        {step.tokens !== undefined && <span>{step.tokens.toLocaleString()} tok</span>}
-                        <span>{step.durationMs}ms</span>
+                    <p className="break-words font-medium text-slate-800">
+                      {step.say || step.detail}
+                    </p>
+                    {showStepDetails && (
+                      <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10px] text-slate-400">
+                        <span>{step.tool}</span>
+                        <span>·</span>
+                        <span className="truncate">{step.detail}</span>
+                        {step.tokens !== undefined && <span>· {step.tokens.toLocaleString()} tok</span>}
+                        <span>· {step.durationMs}ms</span>
                       </div>
-                    </div>
-                    <p className="mt-0.5 break-words text-slate-600">{step.detail}</p>
+                    )}
                   </div>
                   {step.ok ? (
                     <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
@@ -809,6 +842,40 @@ export function NewTaskScreen(): React.JSX.Element {
                 </div>
               ))}
             </div>
+
+            {/* Mid-task steering box while running */}
+            {timeline.status === 'running' && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault()
+                  if (!steerInput.trim()) return
+                  const res = await window.api.agent.steerTask(timeline.taskId, steerInput)
+                  if (res.ok) {
+                    setSteerInput('')
+                    setSteerFeedback('Guidance queued for next turn.')
+                    setTimeout(() => setSteerFeedback(null), 2500)
+                  }
+                }}
+                className="flex gap-1.5"
+              >
+                <input
+                  type="text"
+                  value={steerInput}
+                  onChange={(e) => setSteerInput(e.target.value)}
+                  placeholder="Steer agent (queued for next turn)…"
+                  className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-blue-600 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Send
+                </button>
+              </form>
+            )}
+            {steerFeedback && (
+              <p className="text-[11px] text-blue-700">{steerFeedback}</p>
+            )}
 
             {!isActiveTask && timeline.result !== undefined && (
               <div
@@ -820,20 +887,49 @@ export function NewTaskScreen(): React.JSX.Element {
                       : 'border-red-200 bg-red-50 text-red-900'
                 }`}
               >
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold">{STATUS_BADGE[timeline.status].label}</span>
-                  {timeline.status === 'failed' && timeline.result.includes('Rate limit') && (
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => void handleRetryTask()}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded bg-white px-2 py-1 text-[11px] font-medium text-red-700 border border-red-200 hover:bg-red-100"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(timeline.result ?? '')
+                        setCopiedResult(true)
+                        setTimeout(() => setCopiedResult(false), 1800)
+                      }}
+                      className="cursor-pointer rounded border border-black/10 bg-white/80 px-2 py-0.5 text-[11px] font-medium hover:bg-white"
                     >
-                      <RotateCcw className="h-3 w-3" />
-                      Retry later
+                      {copiedResult ? 'Copied' : 'Copy result'}
                     </button>
+                    {timeline.status === 'failed' && timeline.result.includes('Rate limit') && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRetryTask()}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded border border-red-200 bg-white px-2 py-1 text-[11px] font-medium text-red-700 hover:bg-red-100"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        Retry later
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">
+                  {timeline.result.split(/(https?:\/\/[^\s)]+)/g).map((part, i) =>
+                    /^https?:\/\//.test(part) ? (
+                      <a
+                        key={i}
+                        href={part}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="underline decoration-blue-500/60 hover:text-blue-700"
+                      >
+                        {part}
+                      </a>
+                    ) : (
+                      <span key={i}>{part}</span>
+                    )
                   )}
                 </div>
-                <p className="mt-1.5 whitespace-pre-wrap text-sm">{timeline.result}</p>
                 {timeline.status === 'failed' &&
                   timeline.result.includes('Close Chrome first') && (
                     <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -861,13 +957,47 @@ export function NewTaskScreen(): React.JSX.Element {
                   )}
                 <div className="mt-3 flex items-center justify-between border-t border-black/10 pt-2 text-[11px] opacity-75">
                   <span>
-                    Total: ${timeline.costUsd.toFixed(4)}
+                    {(timeline.promptTokens + timeline.completionTokens).toLocaleString()} tokens · $
+                    {timeline.costUsd.toFixed(4)}
                     {timeline.costEstimated ? ' (est.)' : ''}
                   </span>
                   {timeline.durationMs !== undefined && (
                     <span>{(timeline.durationMs / 1000).toFixed(1)}s</span>
                   )}
                 </div>
+
+                {/* Continue / Ask follow-up */}
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault()
+                    if (!followUpInput.trim()) return
+                    setFollowUpError(null)
+                    const res = await window.api.agent.continueTask(timeline.taskId, followUpInput)
+                    if (!res.ok) {
+                      setFollowUpError(res.error)
+                    } else {
+                      setFollowUpInput('')
+                    }
+                  }}
+                  className="mt-3 flex gap-1.5 border-t border-black/10 pt-3"
+                >
+                  <input
+                    type="text"
+                    value={followUpInput}
+                    onChange={(e) => setFollowUpInput(e.target.value)}
+                    placeholder="Continue or ask a follow-up…"
+                    className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="cursor-pointer rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
+                  >
+                    Continue
+                  </button>
+                </form>
+                {followUpError && (
+                  <p className="mt-1 text-[11px] text-red-700">{followUpError}</p>
+                )}
               </div>
             )}
           </div>

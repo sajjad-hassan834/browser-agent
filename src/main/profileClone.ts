@@ -8,11 +8,13 @@ import {
   mkdirSync,
   openSync,
   readdirSync,
+  readFileSync,
   readSync,
   renameSync,
   rmSync,
   statfsSync,
   statSync,
+  writeFileSync,
   writeSync
 } from 'fs'
 import { basename, relative, resolve } from 'path'
@@ -247,6 +249,23 @@ function runCloneCopy(
           skippedFiles
         })
       }
+    }
+  }
+
+  // Clean Chrome-sync / profile-level Google account metadata from cloned Preferences
+  const clonedPrefsPath = resolve(targetDefaultDir, 'Preferences')
+  if (existsSync(clonedPrefsPath)) {
+    try {
+      const prefs = JSON.parse(readFileSync(clonedPrefsPath, 'utf8')) as Record<string, unknown>
+      delete prefs.account_info
+      delete prefs.signin
+      delete prefs.sync
+      if (prefs.google && typeof prefs.google === 'object') {
+        delete (prefs.google as Record<string, unknown>).services
+      }
+      writeFileSync(clonedPrefsPath, JSON.stringify(prefs), { mode: 0o600 })
+    } catch {
+      // keep copied Preferences as-is if non-JSON
     }
   }
 

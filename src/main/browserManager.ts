@@ -809,6 +809,27 @@ export class BrowserManager {
         this.setStatus(profileId, 'closed', closedAt)
       })
 
+      // Also poll lock release in case Windows parent process detached/exited early
+      const pollId = setInterval(() => {
+        if (!this.manualLoginProcesses.has(profileId)) {
+          clearInterval(pollId)
+          return
+        }
+        if (!isSystemChromeLockingUserData(launchUserDataDir)) {
+          clearInterval(pollId)
+          this.manualLoginProcesses.delete(profileId)
+          const closedAt = new Date().toISOString()
+          try {
+            if (getProfileRow(this.db, profileId)) {
+              touchProfileLastUsed(this.db, profileId, closedAt)
+            }
+          } catch {
+            // ignore
+          }
+          this.setStatus(profileId, 'closed', closedAt)
+        }
+      }, 2000)
+
       return {
         ok: true,
         closedAgentBrowserFirst,
@@ -821,6 +842,57 @@ export class BrowserManager {
       this.setStatus(profileId, 'error')
       return { ok: false, error: 'Failed to launch Google Chrome for manual login.' }
     }
+  }
+
+  async finishManualLogin(profileId: string): Promise<ActionResult> {
+    if (typeof profileId !== 'string' || !profileId) {
+      return { ok: false, error: 'Profile ID is required.' }
+    }
+    const row = getProfileRow(this.db, profileId)
+    if (!row) {
+      return { ok: false, error: 'Profile not found.' }
+    }
+
+    const folder =
+      row.source_type === 'chrome' && row.chrome_user_data_dir
+        ? row.chrome_user_data_dir
+        : resolveProfileFolder(this.paths.profilesDir, row.folder_name)
+
+    if (folder && isSystemChromeLockingUserData(folder)) {
+      // Try graceful close of manual Chrome window
+      const proc = this.manualLoginProcesses.get(profileId)
+      if (proc && proc.pid) {
+        try {
+          execFileSync(
+            'powershell.exe',
+            [
+              '-NoProfile',
+              '-Command',
+              `$p = Get-Process -Id ${proc.pid} -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { $null = $p.CloseMainWindow() }`
+            ],
+            { stdio: ['ignore', 'ignore', 'ignore'] }
+          )
+        } catch {
+          // ignore
+        }
+      }
+      const deadline = Date.now() + 3000
+      while (Date.now() < deadline && isSystemChromeLockingUserData(folder)) {
+        await new Promise((r) => setTimeout(r, 250))
+      }
+      if (isSystemChromeLockingUserData(folder)) {
+        return {
+          ok: false,
+          error: 'Close the manual Chrome window first, then click "Done — I signed in".'
+        }
+      }
+    }
+
+    this.manualLoginProcesses.delete(profileId)
+    const closedAt = new Date().toISOString()
+    touchProfileLastUsed(this.db, profileId, closedAt)
+    this.setStatus(profileId, 'closed', closedAt)
+    return { ok: true }
   }
 
   async checkProfileLogin(profileId: string): Promise<ActionResult> {

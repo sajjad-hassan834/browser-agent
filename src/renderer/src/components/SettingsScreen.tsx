@@ -301,6 +301,9 @@ export function SettingsScreen(): React.JSX.Element {
                   placeholder="gpt-6-luna"
                   className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
                 />
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Mid-tier model recommended for Balanced mode (fast + reliable tool calling).
+                </p>
               </div>
 
               <div className="sm:col-span-2">
@@ -315,9 +318,21 @@ export function SettingsScreen(): React.JSX.Element {
                   type="text"
                   value={strongerModelName}
                   onChange={(e) => setStrongerModelName(e.target.value)}
-                  placeholder="Used in Best mode or after 2 failed/repeated steps"
+                  placeholder="e.g. gpt-4o or sensenova-6.8-pro"
                   className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
                 />
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Used in Best mode or automatically after 2 failed/repeated steps.{' '}
+                  {!strongerModelName.trim() && (
+                    <span className="text-amber-700">
+                      (Unset — Best mode will fall back to your primary model.)
+                    </span>
+                  )}
+                </p>
+                <div className="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
+                  <strong>Cost Modes:</strong> Economy (3.5k snapshot cap, max 15 steps) · Balanced
+                  (6k cap, primary model) · Best (9k cap, uses Stronger Model when set).
+                </div>
               </div>
 
               <div className="sm:col-span-2">

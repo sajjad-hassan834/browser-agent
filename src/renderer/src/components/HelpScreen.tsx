@@ -20,14 +20,15 @@ export function HelpScreen(): React.JSX.Element {
           <h2 className="text-sm font-semibold text-slate-900">1. Everyday Workflow</h2>
           <ol className="list-decimal space-y-1.5 pl-5 text-xs leading-relaxed">
             <li>
-              <strong>Profiles &amp; Manual Login:</strong> Create a separate profile for each
-              account (e.g. Work, Personal). Click <strong>Log in manually</strong> to open your
-              normal Google Chrome (without automation flags) so sites like Google allow sign-in.
-              Finish signing in, close that Chrome window, and the agent will reuse that session.
+              <strong>Profiles &amp; Manual Login:</strong> Create an app profile (recommended for
+              Google accounts) or clone an existing Chrome profile. Click{' '}
+              <strong>Log in manually</strong> to sign in once in normal Chrome, close Chrome, then
+              click <strong>Done — I signed in</strong>.
             </li>
             <li>
-              <strong>New Task:</strong> Pick a profile, describe what you want in plain English,
-              attach files if needed, and click <strong>Run</strong>.
+              <strong>New Task &amp; Follow-ups:</strong> Pick a profile, describe what you want,
+              and click <strong>Run</strong>. You can steer the agent mid-task or ask follow-up
+              questions in the timeline after it finishes.
             </li>
             <li>
               <strong>Approvals &amp; CAPTCHAs:</strong> Sensitive actions (Submit/Send, Delete,
@@ -68,7 +69,14 @@ export function HelpScreen(): React.JSX.Element {
           </div>
           <ul className="list-disc space-y-1.5 pl-5 text-xs leading-relaxed">
             <li>
-              <strong>Chrome not found:</strong> Install Google Chrome and restart Browser Agent.
+              <strong>Google sign-in rejected / &ldquo;not secure&rdquo;:</strong> Use{' '}
+              <strong>Log in manually</strong> (which launches normal Chrome without automation
+              flags), sign in, close that Chrome window, then click{' '}
+              <strong>Done — I signed in</strong>.
+            </li>
+            <li>
+              <strong>Manual login stuck:</strong> Close the manual Chrome window first, then click{' '}
+              <strong>Done — I signed in</strong> on the profile card to clear the lock.
             </li>
             <li>
               <strong>Invalid API key (401):</strong> Open <strong>Settings</strong>, paste a valid

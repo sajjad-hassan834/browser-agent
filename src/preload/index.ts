@@ -27,6 +27,8 @@ const api: BrowserAgentApi = {
     checkLogin: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.PROFILES_CHECK_LOGIN, id),
     startManualLogin: (id: string, loginUrl?: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.PROFILES_START_MANUAL_LOGIN, id, loginUrl),
+    finishManualLogin: (id: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PROFILES_FINISH_MANUAL_LOGIN, id),
     discoverChrome: () => ipcRenderer.invoke(IPC_CHANNELS.PROFILES_DISCOVER_CHROME),
     addChrome: (chromeProfileDir: string, displayName?: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.PROFILES_ADD_CHROME, chromeProfileDir, displayName),
@@ -93,6 +95,10 @@ const api: BrowserAgentApi = {
       costMode?: import('../shared/types').CostMode
     ) => ipcRenderer.invoke(IPC_CHANNELS.AGENT_RUN_TASK, profileId, goal, attachmentTokens, costMode),
     retryTask: (taskId: string) => ipcRenderer.invoke(IPC_CHANNELS.AGENT_RETRY_TASK, taskId),
+    continueTask: (taskId: string, followUp: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.AGENT_CONTINUE_TASK, taskId, followUp),
+    steerTask: (taskId: string, guidance: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.AGENT_STEER_TASK, taskId, guidance),
     stopTask: (taskId: string) => ipcRenderer.invoke(IPC_CHANNELS.AGENT_STOP_TASK, taskId),
     pauseTask: (taskId: string) => ipcRenderer.invoke(IPC_CHANNELS.AGENT_PAUSE_TASK, taskId),
     resumeTask: (taskId: string) => ipcRenderer.invoke(IPC_CHANNELS.AGENT_RESUME_TASK, taskId),

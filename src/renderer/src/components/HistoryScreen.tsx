@@ -41,6 +41,8 @@ export function HistoryScreen({ onNavigate }: HistoryScreenProps): React.JSX.Ele
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [expandedDetails, setExpandedDetails] = useState<Record<string, TaskWithSteps>>({})
   const [retryError, setRetryError] = useState<string | null>(null)
+  const [followUpText, setFollowUpText] = useState('')
+  const [followUpBusyId, setFollowUpBusyId] = useState<string | null>(null)
 
   useEffect(() => {
     let active = true
@@ -219,6 +221,42 @@ export function HistoryScreen({ onNavigate }: HistoryScreenProps): React.JSX.Ele
                             {task.result}
                           </p>
                         </div>
+                      )}
+
+                      {(task.status === 'completed' ||
+                        task.status === 'failed' ||
+                        task.status === 'stopped') && (
+                        <form
+                          onSubmit={async (e) => {
+                            e.preventDefault()
+                            if (!followUpText.trim()) return
+                            setFollowUpBusyId(task.id)
+                            const res = await window.api.agent.continueTask(task.id, followUpText)
+                            setFollowUpBusyId(null)
+                            if (!res.ok) {
+                              setRetryError(res.error)
+                            } else {
+                              setFollowUpText('')
+                              onNavigate('new-task')
+                            }
+                          }}
+                          className="flex gap-2"
+                        >
+                          <input
+                            type="text"
+                            value={followUpText}
+                            onChange={(e) => setFollowUpText(e.target.value)}
+                            placeholder="Continue or ask a follow-up from this task…"
+                            className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                          />
+                          <button
+                            type="submit"
+                            disabled={followUpBusyId === task.id}
+                            className="cursor-pointer rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                          >
+                            {followUpBusyId === task.id ? 'Starting…' : 'Continue'}
+                          </button>
+                        </form>
                       )}
 
                       <div>
