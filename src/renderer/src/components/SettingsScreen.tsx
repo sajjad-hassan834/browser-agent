@@ -81,6 +81,25 @@ export function SettingsScreen(): React.JSX.Element {
     }
   }, [])
 
+  function currentSettingsPayload(): Parameters<typeof window.api.settings.update>[0] {
+    return {
+      providerBaseUrl: baseUrl,
+      modelName,
+      strongerModelName,
+      maxSteps: Number(maxSteps),
+      maxMinutes: Number(maxMinutes),
+      costCapUsd: Number(costCapUsd),
+      inputPricePer1M: Number(inputPrice),
+      outputPricePer1M: Number(outputPrice),
+      approveSubmit,
+      approveDelete,
+      approvePayment,
+      approveUpload,
+      enableNotifications,
+      developerMode
+    }
+  }
+
   async function handleSaveSettings(e: React.FormEvent): Promise<void> {
     e.preventDefault()
     setSavingSettings(true)
@@ -94,25 +113,10 @@ export function SettingsScreen(): React.JSX.Element {
           return
         }
         setApiKeyInput('')
-        applySettings(keyRes.settings)
+        setSettings(keyRes.settings)
       }
 
-      const res = await window.api.settings.update({
-        providerBaseUrl: baseUrl,
-        modelName,
-        strongerModelName,
-        maxSteps: Number(maxSteps),
-        maxMinutes: Number(maxMinutes),
-        costCapUsd: Number(costCapUsd),
-        inputPricePer1M: Number(inputPrice),
-        outputPricePer1M: Number(outputPrice),
-        approveSubmit,
-        approveDelete,
-        approvePayment,
-        approveUpload,
-        enableNotifications,
-        developerMode
-      })
+      const res = await window.api.settings.update(currentSettingsPayload())
 
       if (!res.ok) {
         setSaveMessage({ ok: false, text: res.error })
@@ -139,17 +143,23 @@ export function SettingsScreen(): React.JSX.Element {
     setKeyMessage(null)
     setTestMessage(null)
     try {
-      const res = await window.api.settings.setApiKey(apiKeyInput)
-      if (!res.ok) {
-        setKeyMessage({ ok: false, text: res.error })
-      } else {
-        applySettings(res.settings)
-        setApiKeyInput('')
-        setKeyMessage({
-          ok: true,
-          text: `API key saved securely (••••${res.settings.apiKeyLast4 ?? ''}).`
-        })
+      const keyRes = await window.api.settings.setApiKey(apiKeyInput)
+      if (!keyRes.ok) {
+        setKeyMessage({ ok: false, text: keyRes.error })
+        return
       }
+      setSettings(keyRes.settings)
+      setApiKeyInput('')
+
+      const updateRes = await window.api.settings.update(currentSettingsPayload())
+      if (updateRes.ok) {
+        setSettings(updateRes.settings)
+      }
+
+      setKeyMessage({
+        ok: true,
+        text: `API key saved securely (••••${keyRes.settings.apiKeyLast4 ?? ''}).`
+      })
     } catch (err) {
       setKeyMessage({
         ok: false,
@@ -169,7 +179,7 @@ export function SettingsScreen(): React.JSX.Element {
       if (!res.ok) {
         setKeyMessage({ ok: false, text: res.error })
       } else {
-        applySettings(res.settings)
+        setSettings(res.settings)
         setApiKeyInput('')
         setKeyMessage({ ok: true, text: 'API key cleared.' })
       }
@@ -182,6 +192,22 @@ export function SettingsScreen(): React.JSX.Element {
     setTestingConn(true)
     setTestMessage(null)
     try {
+      if (apiKeyInput.trim()) {
+        const keyRes = await window.api.settings.setApiKey(apiKeyInput)
+        if (!keyRes.ok) {
+          setTestMessage({ ok: false, text: keyRes.error })
+          return
+        }
+        setSettings(keyRes.settings)
+        setApiKeyInput('')
+      }
+      const updateRes = await window.api.settings.update(currentSettingsPayload())
+      if (!updateRes.ok) {
+        setTestMessage({ ok: false, text: updateRes.error })
+        return
+      }
+      setSettings(updateRes.settings)
+
       const res = await window.api.settings.testConnection()
       if (!res.ok) {
         setTestMessage({ ok: false, text: res.error })
